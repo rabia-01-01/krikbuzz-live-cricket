@@ -10,7 +10,7 @@ COPY packages/database/package.json packages/database/
 COPY packages/match-engine/package.json packages/match-engine/
 COPY apps/api/package.json apps/api/
 
-RUN npm install --workspace=@krikbuzz/api --workspace=@krikbuzz/match-engine --workspace=@krikbuzz/domain --workspace=@krikbuzz/contracts --workspace=@krikbuzz/redis --workspace=@krikbuzz/ai --workspace=@krikbuzz/database
+RUN npm install --include=dev
 
 COPY packages/ packages/
 COPY apps/api/ apps/api/

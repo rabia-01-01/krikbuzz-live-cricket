@@ -25,6 +25,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "node dist/cli-migrate.js",
-    "seed": "node dist/cli-seed.js"
+    "seed": "node dist/cli-seed.js",
+    "test": "vitest run"
   }
 }

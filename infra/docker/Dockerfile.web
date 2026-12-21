@@ -7,12 +7,19 @@ ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL
 ENV NEXT_PUBLIC_WS_BASE_URL=$NEXT_PUBLIC_WS_BASE_URL
 ENV NEXT_STANDALONE=true
 
-COPY package.json ./
+COPY package.json tsconfig.base.json ./
+COPY packages/domain/package.json packages/domain/
+COPY packages/contracts/package.json packages/contracts/
+COPY packages/redis/package.json packages/redis/
+COPY packages/ai/package.json packages/ai/
+COPY packages/database/package.json packages/database/
+COPY packages/match-engine/package.json packages/match-engine/
 COPY apps/web/package.json apps/web/
-RUN npm install --workspace=@krikbuzz/web
+RUN npm install --include=dev
 
+COPY packages/contracts/ packages/contracts/
 COPY apps/web/ apps/web/
-RUN npm run build --workspace=@krikbuzz/web
+RUN npm run build --workspace=@krikbuzz/contracts && npm run build --workspace=@krikbuzz/web
 
 FROM node:22-alpine
 WORKDIR /app

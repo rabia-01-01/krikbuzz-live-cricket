@@ -210,9 +210,14 @@ describe.skipIf(!dbReachable)("DB-backed integration & replay-before-live", () =
   });
 
   it("enforces chat moderation (422) and rolling rate limit (429)", async () => {
+    const modFan = await request(baseUrl)
+      .post("/api/auth/signup")
+      .send({ email: `mod-${Date.now()}@example.com`, password: "StrongPassword!123", name: "Mod Fan" });
+    expect(modFan.status).toBe(201);
+
     const abusive = await request(baseUrl)
       .post("/api/matches/demo/chat")
-      .set("Authorization", `Bearer ${fanToken}`)
+      .set("Authorization", `Bearer ${modFan.body.token}`)
       .send({ text: "you are an idiot" });
     expect(abusive.status).toBe(422);
 
