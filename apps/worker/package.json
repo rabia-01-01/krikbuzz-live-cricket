@@ -1,0 +1,23 @@
+{
+  "name": "@krikbuzz/worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "node --watch dist/main.js",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@krikbuzz/ai": "1.0.0",
+    "@krikbuzz/database": "1.0.0",
+    "@krikbuzz/match-engine": "1.0.0",
+    "@krikbuzz/redis": "1.0.0",
+    "dotenv": "^16.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.10"
+  }
+}

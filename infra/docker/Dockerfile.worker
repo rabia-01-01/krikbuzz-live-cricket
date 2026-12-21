@@ -1,0 +1,25 @@
+FROM node:22-alpine AS build
+WORKDIR /app
+
+COPY package.json tsconfig.base.json ./
+COPY packages/domain/package.json packages/domain/
+COPY packages/contracts/package.json packages/contracts/
+COPY packages/redis/package.json packages/redis/
+COPY packages/ai/package.json packages/ai/
+COPY packages/database/package.json packages/database/
+COPY packages/match-engine/package.json packages/match-engine/
+COPY apps/worker/package.json apps/worker/
+
+RUN npm install --workspace=@krikbuzz/worker --workspace=@krikbuzz/match-engine --workspace=@krikbuzz/domain --workspace=@krikbuzz/contracts --workspace=@krikbuzz/redis --workspace=@krikbuzz/ai --workspace=@krikbuzz/database
+
+COPY packages/ packages/
+COPY apps/worker/ apps/worker/
+
+RUN npm run build:packages && npm run build --workspace=@krikbuzz/worker
+
+FROM node:22-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY --from=build /app /app
+CMD ["node", "apps/worker/dist/main.js"]

@@ -1,0 +1,35 @@
+{
+  "name": "krikbuzz-live",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Production-minded, real-time cricket match centre with replay-safe WebSockets, predictions, moderated chat, and grounded AI.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "build": "npm run build:packages && npm run build --workspace=@krikbuzz/worker && npm run build --workspace=@krikbuzz/api && npm run build --workspace=@krikbuzz/web",
+    "build:packages": "npm run build --workspace=@krikbuzz/domain && npm run build --workspace=@krikbuzz/contracts && npm run build --workspace=@krikbuzz/redis && npm run build --workspace=@krikbuzz/ai && npm run build --workspace=@krikbuzz/database && npm run build --workspace=@krikbuzz/match-engine",
+    "build:backend": "npm run build:packages && npm run build --workspace=@krikbuzz/worker && npm run build --workspace=@krikbuzz/api",
+    "dev:api": "npm run dev --workspace=@krikbuzz/api",
+    "dev:worker": "npm run dev --workspace=@krikbuzz/worker",
+    "dev:web": "npm run dev --workspace=@krikbuzz/web",
+    "db:migrate": "npm run migrate --workspace=@krikbuzz/database",
+    "db:seed": "npm run seed --workspace=@krikbuzz/database",
+    "test": "npm test --workspaces --if-present",
+    "test:load": "node tests/load/ws-load-test.mjs",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  },
+  "dependencies": {
+    "@krikbuzz/match-engine": "^1.0.0",
+    "@supabase/supabase-js": "^2.121.0"
+  }
+}
