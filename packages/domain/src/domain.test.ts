@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   bucketForOverRuns,
+  buildInningsHighlights,
   calculateRequiredRunRate,
   calculateRunRate,
   classifySequenceEvent,
@@ -99,5 +100,35 @@ describe("replay and determinism", () => {
     const a = createSeededRng("krikbuzz-seed");
     const b = createSeededRng("krikbuzz-seed");
     expect([a(), a(), a()]).toEqual([b(), b(), b()]);
+  });
+});
+
+describe("Phase 11: fact-checkable innings highlights", () => {
+  it("returns empty array when no deliveries exist", () => {
+    expect(buildInningsHighlights([])).toEqual([]);
+  });
+
+  it("returns up to 3 grounded highlights with exact source references", () => {
+    const highlights = buildInningsHighlights([
+      { seq: 10, innings: 1, over: 1, ballInOver: 1, runsBatter: 1, totalRuns: 1, isLegal: true, isWicket: false, wicketType: null },
+      { seq: 11, innings: 1, over: 1, ballInOver: 2, runsBatter: 6, totalRuns: 6, isLegal: true, isWicket: false, wicketType: null },
+      { seq: 12, innings: 1, over: 1, ballInOver: 3, runsBatter: 0, totalRuns: 0, isLegal: true, isWicket: true, wicketType: "bowled" }
+    ]);
+
+    expect(highlights).toHaveLength(3);
+    expect(highlights[0]).toEqual({
+      text: "Innings total: 7/1 in 0.3 overs.",
+      source: "aggregate:3_deliveries"
+    });
+    expect(highlights[1]?.source).toBe("ball:seq:11");
+    expect(highlights[2]?.source).toBe("ball:seq:12");
+  });
+
+  it("returns fewer than 3 highlights rather than inventing missing boundaries or wickets", () => {
+    const highlights = buildInningsHighlights([
+      { seq: 1, innings: 1, over: 1, ballInOver: 1, runsBatter: 1, totalRuns: 1, isLegal: true, isWicket: false, wicketType: null }
+    ]);
+    expect(highlights).toHaveLength(1);
+    expect(highlights[0]?.text).toBe("Innings total: 1/0 in 0.1 overs.");
   });
 });

@@ -5,7 +5,8 @@ import "@/styles/globals.css";
 export const metadata: Metadata = {
   title: "Krikbuzz Live — Real-Time Cricket Match Centre",
   description:
-    "Mobile-first real-time cricket match centre with replay-safe ball feed, next-over predictions, moderated chat, and grounded AI."
+    "Mobile-first real-time cricket match centre with replay-safe ball feed, next-over predictions, moderated chat, and grounded AI.",
+  manifest: "/manifest.json"
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
