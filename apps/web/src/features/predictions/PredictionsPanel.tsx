@@ -33,12 +33,14 @@ export function PredictionsPanel({
   matchId,
   match,
   lastSettlement,
-  predictionRevision = 0
+  predictionRevision = 0,
+  isOffline = false
 }: {
   matchId: string;
   match: MatchSummary;
   lastSettlement: { innings?: number; over: number; totalRuns: number; winningBucket: string } | null;
   predictionRevision?: number;
+  isOffline?: boolean;
 }) {
   const [user, setUser] = useState(getStoredUser());
   const [selected, setSelected] = useState<"0-5" | "6-10" | "11+">("6-10");
@@ -175,11 +177,15 @@ export function PredictionsPanel({
             </div>
             <button
               type="button"
-              disabled={submitting}
+              disabled={submitting || isOffline}
               onClick={handleSubmit}
               className="mt-3 w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-emerald-400"
             >
-              {submitting ? "Submitting…" : `Lock in ${selected} runs for Over ${nextOver}`}
+              {isOffline
+                ? "Offline — reconnect to predict"
+                : submitting
+                  ? "Submitting…"
+                  : `Lock in ${selected} runs for Over ${nextOver}`}
             </button>
           </>
         )}

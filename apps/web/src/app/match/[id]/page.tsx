@@ -32,12 +32,16 @@ export default function MatchCentrePage() {
     chatMessages,
     leaderboard,
     connectionState,
+    isOfflineCached,
+    cachedAt,
     loading,
     error,
     announcement,
     lastPredictionSettlement,
     predictionRevision
   } = useMatchRealtime(matchId);
+
+  const isOffline = connectionState === "offline" || isOfflineCached;
 
   if (loading) {
     return (
@@ -64,7 +68,13 @@ export default function MatchCentrePage() {
         {announcement}
       </div>
 
-      <Scoreboard match={match} balls={balls} connectionState={connectionState} />
+      <Scoreboard
+        match={match}
+        balls={balls}
+        connectionState={connectionState}
+        isOfflineCached={isOfflineCached}
+        cachedAt={cachedAt}
+      />
 
       <div
         role="tablist"
@@ -101,8 +111,9 @@ export default function MatchCentrePage() {
                 match={match}
                 lastSettlement={lastPredictionSettlement}
                 predictionRevision={predictionRevision}
+                isOffline={isOffline}
               />
-              <ChatPanel matchId={matchId} messages={chatMessages} />
+              <ChatPanel matchId={matchId} messages={chatMessages} isOffline={isOffline} />
             </div>
           </div>
         )}
@@ -113,6 +124,7 @@ export default function MatchCentrePage() {
             match={match}
             lastSettlement={lastPredictionSettlement}
             predictionRevision={predictionRevision}
+            isOffline={isOffline}
           />
         )}
         {activeTab === "leaderboard" && (
@@ -122,8 +134,10 @@ export default function MatchCentrePage() {
             predictionRevision={predictionRevision}
           />
         )}
-        {activeTab === "chat" && <ChatPanel matchId={matchId} messages={chatMessages} />}
-        {activeTab === "ask" && <AskMatchPanel matchId={matchId} />}
+        {activeTab === "chat" && (
+          <ChatPanel matchId={matchId} messages={chatMessages} isOffline={isOffline} />
+        )}
+        {activeTab === "ask" && <AskMatchPanel matchId={matchId} isOffline={isOffline} />}
       </div>
     </div>
   );

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "./api";
+import { getCachedScorecard, saveCachedScorecard } from "./offline-store";
 import {
   WS_BASE_URL,
   type BallItem,
@@ -10,7 +11,13 @@ import {
   type MatchSummary
 } from "./types";
 
-export type ConnectionState = "connecting" | "live" | "reconnecting" | "polling";
+export type ConnectionState =
+  | "connecting"
+  | "live"
+  | "reconnecting"
+  | "offline"
+  | "lost"
+  | "polling";
 
 function cursorKey(matchId: string) {
   return `krikbuzz_last_seq_${matchId}`;
@@ -22,6 +29,8 @@ export function useMatchRealtime(matchId: string) {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[] | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
+  const [isOfflineCached, setIsOfflineCached] = useState(false);
+  const [cachedAt, setCachedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -41,6 +50,36 @@ export function useMatchRealtime(matchId: string) {
   const pollingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const retryCountRef = useRef(0);
   const mountedRef = useRef(true);
+  const inBFCacheRef = useRef(false);
+
+  const clearTimers = useCallback(() => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (pollingTimerRef.current) {
+      clearInterval(pollingTimerRef.current);
+      pollingTimerRef.current = null;
+    }
+  }, []);
+
+  const closeWsCleanly = useCallback((code = 1000, reason = "Client cleanup") => {
+    const ws = wsRef.current;
+    if (!ws) return;
+    wsRef.current = null;
+    // Detach handlers before closing so BFCache/unmount closes never trigger reconnect loops
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onclose = null;
+    ws.onerror = null;
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      try {
+        ws.close(code, reason);
+      } catch {
+        // ignore close errors on already-tearing-down sockets
+      }
+    }
+  }, []);
 
   const persistCursor = useCallback(
     (seq: number) => {
@@ -58,10 +97,15 @@ export function useMatchRealtime(matchId: string) {
 
   const refreshMatchSummary = useCallback(async () => {
     try {
-      const data = await apiFetch<{ match: MatchSummary }>(`/api/matches/${encodeURIComponent(matchId)}`, {
-        auth: false
-      });
-      if (mountedRef.current) setMatch(data.match);
+      const data = await apiFetch<{ match: MatchSummary }>(
+        `/api/matches/${encodeURIComponent(matchId)}`,
+        { auth: false }
+      );
+      if (!mountedRef.current) return;
+      setMatch(data.match);
+      setIsOfflineCached(false);
+      setCachedAt(null);
+      void saveCachedScorecard(matchId, data.match, lastSeqRef.current);
     } catch {
       // ignore transient summary refresh failures
     }
@@ -123,34 +167,50 @@ export function useMatchRealtime(matchId: string) {
 
   useEffect(() => {
     mountedRef.current = true;
+    inBFCacheRef.current = false;
     ballsBySeqRef.current.clear();
     lastSeqRef.current = 0;
 
+    const shouldStayDisconnected = () =>
+      !mountedRef.current ||
+      inBFCacheRef.current ||
+      (typeof document !== "undefined" && document.visibilityState === "hidden") ||
+      (typeof navigator !== "undefined" && !navigator.onLine);
+
     const connectWs = () => {
-      if (!mountedRef.current) return;
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
+      if (shouldStayDisconnected()) {
+        if (typeof navigator !== "undefined" && !navigator.onLine && mountedRef.current) {
+          setConnectionState("offline");
+        }
+        return;
+      }
+
+      closeWsCleanly(1000, "Replacing connection");
+      if (retryCountRef.current > 0) {
+        setConnectionState("reconnecting");
+      } else {
+        setConnectionState("connecting");
       }
 
       const since = lastSeqRef.current;
-      const ws = new WebSocket(`${WS_BASE_URL}/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`);
+      const ws = new WebSocket(
+        `${WS_BASE_URL}/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`
+      );
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || wsRef.current !== ws) return;
         retryCountRef.current = 0;
-        if (pollingTimerRef.current) {
-          clearInterval(pollingTimerRef.current);
-          pollingTimerRef.current = null;
-        }
+        clearTimers();
         setConnectionState("live");
+        setIsOfflineCached(false);
+        setCachedAt(null);
         setPredictionRevision((v) => v + 1);
         void refreshMatchSummary();
       };
 
       ws.onmessage = (event) => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || wsRef.current !== ws) return;
         try {
           const msg = JSON.parse(event.data as string);
           if (msg.type === "ball" && msg.ball) {
@@ -180,7 +240,8 @@ export function useMatchRealtime(matchId: string) {
             if (result === "gap") {
               // Pause applying later balls and reconnect from last contiguous seq
               setConnectionState("reconnecting");
-              ws.close();
+              closeWsCleanly(4001, "Sequence gap resync");
+              reconnectTimerRef.current = setTimeout(connectWs, 150);
             } else if (result === "applied") {
               void refreshMatchSummary();
             }
@@ -216,44 +277,164 @@ export function useMatchRealtime(matchId: string) {
       };
 
       ws.onclose = () => {
-        if (!mountedRef.current) return;
+        if (wsRef.current === ws) wsRef.current = null;
+        if (!mountedRef.current || inBFCacheRef.current) return;
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          setConnectionState("offline");
+          return;
+        }
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          return;
+        }
+
         const attempt = retryCountRef.current;
         retryCountRef.current = Math.min(attempt + 1, 6);
+
         if (attempt >= 2 && !pollingTimerRef.current) {
           setConnectionState("polling");
           pollingTimerRef.current = setInterval(() => {
-            void drainHistorySince(lastSeqRef.current).then(() => refreshMatchSummary());
+            if (shouldStayDisconnected()) return;
+            void drainHistorySince(lastSeqRef.current)
+              .then(() => refreshMatchSummary())
+              .catch(() => {
+                if (mountedRef.current) setConnectionState("lost");
+              });
           }, 3000);
         } else {
           setConnectionState("reconnecting");
         }
-        const delay = Math.min(8000, 600 * Math.pow(2, attempt));
-        reconnectTimerRef.current = setTimeout(connectWs, delay);
+
+        // Exponential backoff with jitter (prevents thundering herd on restarts)
+        const baseDelay = Math.min(12_000, 600 * Math.pow(2, attempt));
+        const jitter = Math.floor(Math.random() * 400);
+        reconnectTimerRef.current = setTimeout(connectWs, baseDelay + jitter);
       };
 
       ws.onerror = () => {
-        ws.close();
+        // Let onclose handle cleanup & backoff cleanly
+        if (wsRef.current === ws) {
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+        }
       };
     };
+
+    const handlePageHide = () => {
+      // Close cleanly BEFORE entering Back-Forward Cache (prevents Chromium BFCache error)
+      inBFCacheRef.current = true;
+      clearTimers();
+      closeWsCleanly(1000, "Page entering BFCache");
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!mountedRef.current) return;
+      if (event.persisted || inBFCacheRef.current) {
+        inBFCacheRef.current = false;
+        retryCountRef.current = 0;
+        clearTimers();
+        void drainHistorySince(lastSeqRef.current)
+          .then(() => refreshMatchSummary())
+          .finally(() => {
+            if (mountedRef.current) connectWs();
+          });
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (!mountedRef.current) return;
+      if (document.visibilityState === "hidden") {
+        // Do not churn reconnect timers while tab is hidden
+        if (reconnectTimerRef.current) {
+          clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = null;
+        }
+        return;
+      }
+      if (!inBFCacheRef.current && (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED)) {
+        if (typeof navigator === "undefined" || navigator.onLine) {
+          retryCountRef.current = 0;
+          void drainHistorySince(lastSeqRef.current)
+            .then(() => refreshMatchSummary())
+            .finally(() => {
+              if (mountedRef.current) connectWs();
+            });
+        }
+      }
+    };
+
+    const handleOffline = () => {
+      if (!mountedRef.current) return;
+      clearTimers();
+      closeWsCleanly(1000, "Browser went offline");
+      setConnectionState("offline");
+    };
+
+    const handleOnline = () => {
+      if (!mountedRef.current || inBFCacheRef.current) return;
+      retryCountRef.current = 0;
+      clearTimers();
+      setConnectionState("reconnecting");
+      void drainHistorySince(lastSeqRef.current)
+        .then(() => refreshMatchSummary())
+        .then(() => {
+          if (mountedRef.current) {
+            setIsOfflineCached(false);
+            setCachedAt(null);
+            connectWs();
+          }
+        })
+        .catch(() => {
+          if (mountedRef.current) connectWs();
+        });
+    };
+
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     const bootstrap = async () => {
       try {
         setLoading(true);
         setError(null);
         const [matchRes, chatRes] = await Promise.all([
-          apiFetch<{ match: MatchSummary }>(`/api/matches/${encodeURIComponent(matchId)}`, { auth: false }),
-          apiFetch<{ messages: ChatMessage[] }>(`/api/matches/${encodeURIComponent(matchId)}/chat`, { auth: false })
+          apiFetch<{ match: MatchSummary }>(`/api/matches/${encodeURIComponent(matchId)}`, {
+            auth: false
+          }),
+          apiFetch<{ messages: ChatMessage[] }>(
+            `/api/matches/${encodeURIComponent(matchId)}/chat`,
+            { auth: false }
+          )
         ]);
         if (!mountedRef.current) return;
         setMatch(matchRes.match);
         setChatMessages(chatRes.messages);
+        setIsOfflineCached(false);
+        setCachedAt(null);
         await drainHistorySince(0);
         if (!mountedRef.current) return;
+        void saveCachedScorecard(matchId, matchRes.match, lastSeqRef.current);
         setLoading(false);
         connectWs();
       } catch (err) {
         if (!mountedRef.current) return;
+        const cached = await getCachedScorecard(matchId);
+        if (cached && mountedRef.current) {
+          setMatch(cached.match);
+          lastSeqRef.current = cached.lastSeq;
+          setIsOfflineCached(true);
+          setCachedAt(cached.updatedAt);
+          setConnectionState("offline");
+          setError(null);
+          setLoading(false);
+          return;
+        }
         setError(err instanceof Error ? err.message : "Failed to load match data.");
+        setConnectionState("lost");
         setLoading(false);
       }
     };
@@ -262,11 +443,15 @@ export function useMatchRealtime(matchId: string) {
 
     return () => {
       mountedRef.current = false;
-      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-      if (pollingTimerRef.current) clearInterval(pollingTimerRef.current);
-      if (wsRef.current) wsRef.current.close();
+      clearTimers();
+      closeWsCleanly(1000, "Component unmounted");
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [applyBall, drainHistorySince, flushBalls, matchId, refreshMatchSummary]);
+  }, [applyBall, clearTimers, closeWsCleanly, drainHistorySince, flushBalls, matchId, refreshMatchSummary]);
 
   return {
     match,
@@ -274,6 +459,8 @@ export function useMatchRealtime(matchId: string) {
     chatMessages,
     leaderboard,
     connectionState,
+    isOfflineCached,
+    cachedAt,
     loading,
     error,
     announcement,

@@ -25,11 +25,15 @@ function ballChipLabel(ball: BallItem) {
 export function Scoreboard({
   match,
   balls,
-  connectionState
+  connectionState,
+  isOfflineCached = false,
+  cachedAt = null
 }: {
   match: MatchSummary;
   balls: BallItem[];
   connectionState: ConnectionState;
+  isOfflineCached?: boolean;
+  cachedAt?: string | null;
 }) {
   const recentBalls = balls.slice(-12);
   const latestBall = balls[balls.length - 1];
@@ -42,14 +46,18 @@ export function Scoreboard({
     live: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/40",
     connecting: "bg-slate-500/15 text-slate-300 ring-slate-500/40",
     reconnecting: "bg-amber-500/15 text-amber-300 ring-amber-500/40",
-    polling: "bg-orange-500/15 text-orange-300 ring-orange-500/40"
+    polling: "bg-orange-500/15 text-orange-300 ring-orange-500/40",
+    offline: "bg-red-500/15 text-red-300 ring-red-500/40",
+    lost: "bg-red-500/15 text-red-300 ring-red-500/40"
   };
 
   const badgeText: Record<ConnectionState, string> = {
     live: "Live",
     connecting: "Connecting…",
     reconnecting: "Reconnecting…",
-    polling: "Polling fallback"
+    polling: "Polling fallback",
+    offline: "Offline",
+    lost: "Connection lost"
   };
 
   return (
@@ -85,6 +93,16 @@ export function Scoreboard({
           {badgeText[connectionState]}
         </span>
       </div>
+
+      {isOfflineCached && (
+        <div
+          role="status"
+          className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+        >
+          <strong>OFFLINE</strong> — Showing cached scorecard
+          {cachedAt ? ` (last updated ${new Date(cachedAt).toLocaleTimeString()})` : ""}. Reconnecting when online.
+        </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
         <div>

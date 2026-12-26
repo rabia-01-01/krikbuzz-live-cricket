@@ -7,10 +7,12 @@ import type { ChatMessage } from "@/lib/types";
 
 export function ChatPanel({
   matchId,
-  messages
+  messages,
+  isOffline = false
 }: {
   matchId: string;
   messages: ChatMessage[];
+  isOffline?: boolean;
 }) {
   const user = getStoredUser();
   const [text, setText] = useState("");
@@ -101,14 +103,19 @@ export function ChatPanel({
               id="chat-input"
               type="text"
               value={text}
+              disabled={isOffline}
               onChange={(e) => setText(e.target.value)}
               maxLength={400}
-              placeholder="Cheer for your team… (max 5 msgs / 10s)"
-              className="min-w-0 flex-1 rounded-lg border border-stadium-border bg-stadium-surface px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
+              placeholder={
+                isOffline
+                  ? "Offline — reconnect to chat"
+                  : "Cheer for your team… (max 5 msgs / 10s)"
+              }
+              className="min-w-0 flex-1 rounded-lg border border-stadium-border bg-stadium-surface px-3 py-2 text-sm text-white placeholder:text-slate-500 disabled:opacity-50 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
             <button
               type="submit"
-              disabled={sending || !text.trim()}
+              disabled={sending || isOffline || !text.trim()}
               className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-emerald-400"
             >
               Send
