@@ -1,10 +1,9 @@
--- Krikbuzz Live — Migration 006 (Supabase RLS & Security Hardening)
--- Follows Supabase security checklist:
---   1. Enable RLS on every table in the exposed `public` schema.
---   2. Set security_invoker = true on views (Postgres 15+) so views never bypass RLS.
+-- Krikbuzz Live — Migration 006 (PostgreSQL RLS & View Security Hardening)
+-- Kept under its original filename to preserve applied `schema_migrations` history.
+--   1. Enable Row-Level Security on every table in the `public` schema.
+--   2. Set security_invoker = true on views (PostgreSQL 15+) so views respect caller RLS.
 --   3. Keep private tables (users, ai_jobs, outbox_events, predictions, schema_migrations)
---      inaccessible to anonymous Data API clients; backend API/worker connects as
---      database owner / service_role and remains the sole writer.
+--      restricted; the backend API/worker connects as the database owner and remains the sole writer.
 
 ALTER TABLE IF EXISTS users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS matches ENABLE ROW LEVEL SECURITY;

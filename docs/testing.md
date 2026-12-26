@@ -29,22 +29,23 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-## 2. Verified Test Suite Results (2026-12-24, `main` @ `edce712` + uncommitted fixes)
+## 2. Verified Test Suite Results (2026-12-26, `main` @ `9005431` + Supabase cleanup)
 
-**Environment:** Node `v22.14.0`, npm `10.9.2`, Docker `29.9.3`, PostgreSQL `16-alpine` (`127.0.0.1:5433`, isolated `krikbuzz_test`), Redis `7-alpine` (`127.0.0.1:6379`), separate `api` (`EMBED_WORKER=false`) + `worker` + `web` containers.
+**Environment:** Node `v22.14.0`, npm `10.9.2`, Docker PostgreSQL `16-alpine` (`127.0.0.1:5433`, isolated `krikbuzz_test`), Redis `7-alpine` (`127.0.0.1:6379`), separate `api` (`EMBED_WORKER=false`) + `worker` + `web` containers. Supabase runtime references removed.
 
 | Check | Result | Coverage |
 | --- | --- | --- |
 | `npm run lint` | **PASS** (`0` errors, `0` warnings) | ESLint flat config across `apps/` & `packages/` |
 | `npm run build:backend` | **PASS** | All 6 packages + `worker` + `api` |
+| `npm run build --workspace=@krikbuzz/web` | **PASS** | Vercel-equivalent Next.js `15.5.31` production build (all 7 routes) |
 | `npm run typecheck --workspace=@krikbuzz/web` | **PASS** | Next.js 15 TypeScript check |
 | `@krikbuzz/ai` | **`6/6` PASS** | Commentary, moderation, Ask refusal, numeric check, key rotation, no-key-leak |
-| `@krikbuzz/database` | **`5/5` PASS** | Migrations `001`–`005`, double-seed idempotency, UTC `TIMESTAMPTZ`, strict `CHECK`/UNIQUE/FK, triggers, `v_innings_scorecard` |
+| `@krikbuzz/database` | **`6/6` PASS** | Migrations `001`–`006` (incl. PostgreSQL RLS & `security_invoker = true`), double-seed idempotency, UTC `TIMESTAMPTZ`, strict `CHECK`/UNIQUE/FK, triggers, `v_innings_scorecard` |
 | `@krikbuzz/domain` | **`13/13` PASS** | Scoring, overs, extras, run rate, predictions, replay dedupe/gaps, RNG, Phase 11 highlights |
 | `@krikbuzz/match-engine` | **`4/4` PASS** | Advisory lock, concurrent monotonic `seq`, `innings 1 → 2 → completed → cycle 2`, scorecard match |
-| `@krikbuzz/api` | **`25/25` PASS** | `env.test.ts` (`5/5`), `api.test.ts` (`4/4`), live `integration.test.ts` (`16/16`: auth/RBAC, atomic commit, replay-race, outbox idempotency, Redis Pub/Sub + fallback, 2-API fan-out, prediction race/lock/6-legal-ball/void/leaderboard, chat `400`/`422`/`429` + WS no-broadcast, resync replay, grounded Ask + prompt injection, separate-worker admin pause/resume) |
-| **Total Vitest** | **`53/53` PASS (`0` failed, `0` skipped)** | Full live execution on isolated `krikbuzz_test` + Redis 7 |
-| **Playwright E2E** (`npm run test:e2e`) | **`5/5` PASS (`11.5s`)** | Home 360px overflow, match centre 6 tabs + `DEMO SIMULATION` + keyboard `Tab`/`Enter` + polite live region, live scoreboard tick without refresh, match centre 360px overflow, auth labels |
+| `@krikbuzz/api` | **`26/26` PASS** | `env.test.ts` (`5/5`), `api.test.ts` (`4/4`), live `integration.test.ts` (`17/17`: auth/RBAC, atomic commit, replay-race, outbox idempotency, Redis Pub/Sub + fallback, 2-API fan-out, prediction race/lock/6-legal-ball/void/leaderboard, chat `400`/`422`/`429` + WS no-broadcast, resync replay, grounded Ask + prompt injection, separate-worker admin pause/resume, Over 446 regression) |
+| **Total Vitest** | **`55/55` PASS (`0` failed, `0` skipped)** | Full live execution on isolated `krikbuzz_test` + Redis 7 |
+| **Playwright E2E** (`npm run test:e2e`) | **`5/5` PASS (`14.9s`)** | Home 360px overflow, match centre 6 tabs + `DEMO SIMULATION` + keyboard `Tab`/`Enter` + polite live region, live scoreboard tick without refresh, match centre 360px overflow, auth labels |
 
 ## 3. Verified 50-Client WebSocket Load Test (Corrected Harness)
 

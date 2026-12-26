@@ -28,14 +28,44 @@ Services started:
 
 ## 3. Migrations & Seeds
 
-Migrations (`001_initial_schema.sql` through `005_simulator_paused.sql`) run automatically on API/worker startup and are safe to execute manually:
+Migrations (`001_initial_schema.sql` through `006_supabase_rls_security.sql`, where `006` provides standard PostgreSQL RLS + `security_invoker = true` view hardening) run automatically on API/worker startup and are safe to execute manually:
 
 ```powershell
 npm run db:migrate
 npm run db:seed
 ```
 
-## 4. Backup, Restore & Rollback
+## 4. Vercel + Separate Persistent Backend Deployment Architecture
+
+Krikbuzz Live is an npm-workspaces monorepo with three runtime apps:
+
+| App | Runtime Shape | Recommended Production Target |
+| --- | --- | --- |
+| `apps/web` | Next.js 15 App Router frontend | **Vercel** |
+| `apps/api` | Express REST API **+ persistent `/ws` WebSocket server** | **Persistent Node.js host** (Railway, Render, Fly.io, VPS, or Docker) |
+| `apps/worker` | Long-running simulator, outbox relay, and AI commentary worker | **Persistent Node.js host** (separate service from API) |
+| PostgreSQL | Primary database (`@krikbuzz/database`, `pg` pool + transactions) | **Managed PostgreSQL** in prod; **Docker PostgreSQL** locally |
+| Redis | Pub/Sub fan-out + rate limiter | **Managed Redis** in prod; **Docker Redis** locally |
+
+> **Why `apps/api` and `apps/worker` are NOT deployed as Vercel Serverless Functions:**
+> - Vercel Functions do not support long-lived persistent WebSocket (`/ws`) connections required for replay-before-live fan-out and real-time updates.
+> - `apps/worker` runs infinite background loops (match simulator tick every 2.5s, outbox relay, async AI job processor) that require a persistent process with PostgreSQL advisory leader locking.
+
+### Step-by-Step Vercel Setup (`apps/web`)
+1. Import `rabia-01-01/krikbuzz-live-cricket` into Vercel.
+2. Keep **Root Directory** at the repository root (`.`) so npm workspaces resolve `@krikbuzz/contracts` cleanly — or set Root Directory to `apps/web` only if Vercel's workspace install detects the root lockfile.
+3. Configure Build & Install settings:
+   - **Install Command:** `npm ci`
+   - **Build Command:** `npm run build --workspace=@krikbuzz/contracts && npm run build --workspace=@krikbuzz/web`
+   - **Output Directory:** `apps/web/.next`
+4. Set **public** Vercel environment variables (no secrets in `NEXT_PUBLIC_*`):
+   - `NEXT_PUBLIC_API_BASE_URL` = `https://<your-api-host>` (no `localhost` or Docker hostnames)
+   - `NEXT_PUBLIC_WS_BASE_URL` = `wss://<your-api-host>`
+5. On the persistent `apps/api` service, set `WEB_ORIGIN` to your exact Vercel domain (`https://<your-app>.vercel.app`), `EMBED_WORKER=false`, `DATABASE_URL` (with `sslmode=require` for managed Postgres), `REDIS_URL`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and optional `AI_PROVIDER` / `AI_API_KEY`.
+6. On the persistent `apps/worker` service, set `DATABASE_URL`, `REDIS_URL`, `SIMULATOR_ENABLED=true`, `SIMULATOR_INTERVAL_MS=2500`, and optional `AI_PROVIDER` / `AI_API_KEY`.
+7. Test a Vercel **Preview Deployment** against the live API/WS endpoint (verify `/match/demo` scoreboard ticks, login/signup, predictions, leaderboard, chat, and Ask), then promote to Production.
+
+## 5. Backup, Restore & Rollback
 
 ### Backup
 ```powershell

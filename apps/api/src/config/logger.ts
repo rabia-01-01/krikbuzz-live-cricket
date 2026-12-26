@@ -1,5 +1,5 @@
 const SENSITIVE_KEY_PATTERN =
-  /(secret|password|token|authorization|cookie|apikey|api_key|service_role|anon_key|credential|database_url|redis_url|private_key)/i;
+  /(secret|password|token|authorization|cookie|apikey|api_key|credential|database_url|redis_url|private_key)/i;
 
 const BEARER_OR_KEY_VALUE_PATTERN =
   /(Bearer\s+[A-Za-z0-9\-._~+/]+=*|AIza[0-9A-Za-z\-_]{20,}|gsk_[0-9A-Za-z]{20,}|sk-or-v1-[0-9a-fA-F]{20,}|postgresql?:\/\/[^:\s]+:[^@\s]+@|rediss?:\/\/:[^@\s]+@)/g;

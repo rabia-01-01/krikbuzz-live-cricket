@@ -204,7 +204,7 @@ describe.skipIf(!dbReachable)("Phase 2: database schema, constraints, triggers &
     }
   });
 
-  it("enables Supabase RLS on all public tables and sets security_invoker on v_innings_scorecard", async () => {
+  it("enables PostgreSQL RLS on all public tables and sets security_invoker on v_innings_scorecard", async () => {
     const rlsRes = await pool!.query<{ relname: string; relrowsecurity: boolean }>(
       `SELECT c.relname, c.relrowsecurity
        FROM pg_class c
