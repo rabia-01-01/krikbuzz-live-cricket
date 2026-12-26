@@ -72,3 +72,6 @@ Desktop.ini
 .idea/
 tmp/
 temp/
+
+ .agents/skills/supabase/references/skill-feedback.md
+ .claude/skills/supabase/references/skill-feedback.md
