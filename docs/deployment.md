@@ -28,7 +28,7 @@ Services started:
 
 ## 3. Migrations & Seeds
 
-Migrations (`001_initial_schema.sql`, `002_prediction_cycle_number.sql`, `003_strict_constraints.sql`) run automatically on API/worker startup and are safe to execute manually:
+Migrations (`001_initial_schema.sql` through `005_simulator_paused.sql`) run automatically on API/worker startup and are safe to execute manually:
 
 ```powershell
 npm run db:migrate

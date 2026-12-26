@@ -26,10 +26,13 @@ export function useMatchRealtime(matchId: string) {
   const [error, setError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [lastPredictionSettlement, setLastPredictionSettlement] = useState<{
+    innings: number;
     over: number;
     totalRuns: number;
     winningBucket: string;
+    locked?: boolean;
   } | null>(null);
+  const [predictionRevision, setPredictionRevision] = useState(0);
 
   const lastSeqRef = useRef<number>(0);
   const ballsBySeqRef = useRef<Map<number, BallItem>>(new Map());
@@ -142,6 +145,8 @@ export function useMatchRealtime(matchId: string) {
           pollingTimerRef.current = null;
         }
         setConnectionState("live");
+        setPredictionRevision((v) => v + 1);
+        void refreshMatchSummary();
       };
 
       ws.onmessage = (event) => {
@@ -192,12 +197,17 @@ export function useMatchRealtime(matchId: string) {
           } else if (msg.type === "leaderboard_update" && Array.isArray(msg.leaderboard)) {
             setLeaderboard(msg.leaderboard);
           } else if (msg.type === "prediction_update") {
-            setLastPredictionSettlement({
-              over: msg.over,
-              totalRuns: msg.totalRuns,
-              winningBucket: msg.winningBucket
-            });
+            setPredictionRevision((v) => v + 1);
+            if (!msg.locked) {
+              setLastPredictionSettlement({
+                innings: msg.innings ?? 1,
+                over: msg.over,
+                totalRuns: msg.totalRuns,
+                winningBucket: msg.winningBucket
+              });
+            }
           } else if (msg.type === "match_status") {
+            setPredictionRevision((v) => v + 1);
             void refreshMatchSummary();
           }
         } catch {
@@ -268,6 +278,7 @@ export function useMatchRealtime(matchId: string) {
     error,
     announcement,
     lastPredictionSettlement,
+    predictionRevision,
     refreshMatchSummary
   };
 }

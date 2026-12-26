@@ -54,9 +54,23 @@ Public signup **always** creates a `fan`. Seed an admin safely by setting `ADMIN
 
 ## Verification
 
-```bash
+```powershell
+# Lint, build, typecheck
+npm run lint
+npm run build:backend
+npm run typecheck --workspace=@krikbuzz/web
+
+# Full live test suite (isolated krikbuzz_test DB + Redis)
+$env:TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5433/krikbuzz_test"
+$env:TEST_REDIS_URL="redis://127.0.0.1:6379"
 npm test
+
+# 50-client WebSocket load test (20 genuine new live balls per client)
 npm run test:load
+
+# Playwright E2E tests (requires live web :3000 + api :4000)
+npx playwright install chromium
+npm run test:e2e
 ```
 
 See [docs/prd.md](docs/prd.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/implementation_plan.md](docs/implementation_plan.md), [docs/architecture.md](docs/architecture.md), [docs/api.md](docs/api.md), [docs/testing.md](docs/testing.md), [docs/deployment.md](docs/deployment.md), [docs/ai-safety.md](docs/ai-safety.md), [docs/secrets-management.md](docs/secrets-management.md), [docs/AGENTS.md](docs/AGENTS.md), and [docs/SKILLS.md](docs/SKILLS.md).

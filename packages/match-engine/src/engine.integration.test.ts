@@ -8,7 +8,8 @@ import { checkDatabaseHealth, createDatabasePool, seedDatabase, type DbPool } fr
 import { computeInningsScore } from "@krikbuzz/domain";
 import { simulateDeliveries } from "./simulator.js";
 
-const dbUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+// Strictly use TEST_DATABASE_URL so integration tests never mutate the dev database.
+const dbUrl = process.env.TEST_DATABASE_URL;
 let pool: DbPool | null = null;
 let dbReachable = false;
 

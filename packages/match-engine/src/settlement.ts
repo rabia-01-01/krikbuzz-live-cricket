@@ -24,12 +24,14 @@ export async function queryLeaderboardInTx(
     name: string;
     points: string;
     correct_predictions: string;
+    incorrect_predictions: string;
   }>(
     `SELECT
        p.user_id,
        u.name,
        COALESCE(SUM(p.points_awarded), 0) AS points,
-       COUNT(*) FILTER (WHERE p.points_awarded = 10) AS correct_predictions
+       COUNT(*) FILTER (WHERE p.points_awarded = 10) AS correct_predictions,
+       COUNT(*) FILTER (WHERE p.points_awarded = 0) AS incorrect_predictions
      FROM predictions p
      INNER JOIN users u ON u.id = p.user_id
      WHERE p.match_id = $1 AND p.status = 'scored'
@@ -44,7 +46,8 @@ export async function queryLeaderboardInTx(
     userId: row.user_id,
     name: row.name,
     points: Number(row.points),
-    correctPredictions: Number(row.correct_predictions)
+    correctPredictions: Number(row.correct_predictions),
+    incorrectPredictions: Number(row.incorrect_predictions)
   }));
 }
 
@@ -111,6 +114,7 @@ export async function settleCompletedOverInTx(
   const predictionEvent: WsPredictionUpdateEvent = {
     type: "prediction_update",
     matchId,
+    cycleNumber,
     innings,
     over: overNumber,
     totalRuns,
@@ -157,4 +161,38 @@ export async function voidIncompleteOverPredictionsInTx(
     [matchId, cycleNumber, innings]
   );
   return res.rowCount ?? 0;
+}
+
+/**
+ * Restart-safe catch-up: settles any pending predictions whose over already has
+ * 6+ legal balls committed in PostgreSQL.
+ */
+export async function settlePendingCompletedOversInTx(
+  client: DbClient,
+  matchId: string
+): Promise<number> {
+  const candidates = await client.query<{
+    cycle_number: number;
+    innings: number;
+    over_number: number;
+  }>(
+    `SELECT DISTINCT p.cycle_number, p.innings, p.over_number
+     FROM predictions p
+     INNER JOIN balls b
+       ON b.match_id = p.match_id
+      AND b.cycle_number = p.cycle_number
+      AND b.innings = p.innings
+      AND b.over_number = p.over_number
+     WHERE p.match_id = $1 AND p.status = 'pending'
+     GROUP BY p.cycle_number, p.innings, p.over_number
+     HAVING COUNT(*) FILTER (WHERE b.is_legal = TRUE) >= 6`,
+    [matchId]
+  );
+
+  let settledOvers = 0;
+  for (const row of candidates.rows) {
+    const ok = await settleCompletedOverInTx(client, matchId, row.cycle_number, row.innings, row.over_number);
+    if (ok) settledOvers += 1;
+  }
+  return settledOvers;
 }

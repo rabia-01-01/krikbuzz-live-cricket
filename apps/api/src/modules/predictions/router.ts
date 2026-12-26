@@ -1,9 +1,27 @@
 import { Router } from "express";
-import { CreatePredictionSchema, type PredictionDto } from "@krikbuzz/contracts";
+import {
+  CreatePredictionSchema,
+  type PredictionDisplayStatus,
+  type PredictionDto
+} from "@krikbuzz/contracts";
 import { withTransaction, type DbPool } from "@krikbuzz/database";
 import type { AppConfig } from "../../config/env.js";
 import { createRequireAuth } from "../../middleware/auth.js";
 import { AppError, sendError } from "../../middleware/errors.js";
+
+function computeDisplayStatus(row: {
+  status: PredictionDto["status"];
+  points_awarded: number;
+  over_started: boolean;
+}): PredictionDisplayStatus {
+  if (row.status === "void") return "void";
+  if (row.status === "scored") {
+    if (row.points_awarded === 10) return "correct";
+    if (row.points_awarded === 3) return "adjacent";
+    return "incorrect";
+  }
+  return row.over_started ? "locked" : "pending";
+}
 
 export function createPredictionsRouter(pool: DbPool, config: AppConfig) {
   const router = Router({ mergeParams: true });
@@ -11,7 +29,7 @@ export function createPredictionsRouter(pool: DbPool, config: AppConfig) {
 
   router.post("/", requireAuth, async (req, res, next) => {
     try {
-      const matchId = req.params.id!;
+      const matchId = String(req.params.id);
       const parsed = CreatePredictionSchema.safeParse(req.body);
       if (!parsed.success) {
         sendError(
@@ -31,11 +49,24 @@ export function createPredictionsRouter(pool: DbPool, config: AppConfig) {
           id: string;
           cycle_number: number;
           current_innings: number;
-        }>("SELECT id, cycle_number, current_innings FROM matches WHERE id = $1 FOR UPDATE", [matchId]);
+          total_overs_per_innings: number;
+        }>(
+          "SELECT id, cycle_number, current_innings, total_overs_per_innings FROM matches WHERE id = $1 FOR UPDATE",
+          [matchId]
+        );
 
         const match = matchRes.rows[0];
         if (!match) {
           throw new AppError(404, "MATCH_NOT_FOUND", `Match '${matchId}' was not found.`);
+        }
+
+        // Prevent predicting impossible overs beyond match format (regression guard for Over 446 bug)
+        if (over > match.total_overs_per_innings) {
+          throw new AppError(
+            400,
+            "INVALID_OVER",
+            `Over must be between 1 and ${match.total_overs_per_innings} for this match.`
+          );
         }
 
         // Prevent predicting an over that has already started (at least one delivery committed)
@@ -53,6 +84,7 @@ export function createPredictionsRouter(pool: DbPool, config: AppConfig) {
           const insertRes = await client.query<{
             id: string;
             match_id: string;
+            cycle_number: number;
             user_id: string;
             innings: number;
             over_number: number;
@@ -71,12 +103,16 @@ export function createPredictionsRouter(pool: DbPool, config: AppConfig) {
           return {
             id: row.id,
             matchId: row.match_id,
+            cycleNumber: row.cycle_number,
             userId: row.user_id,
             innings: row.innings,
             over: row.over_number,
             bucket: row.bucket,
             pointsAwarded: row.points_awarded,
             status: row.status,
+            displayStatus: "pending",
+            actualRuns: null,
+            winningBucket: null,
             createdAt: row.created_at.toISOString(),
             scoredAt: row.scored_at ? row.scored_at.toISOString() : null
           } satisfies PredictionDto;
@@ -96,11 +132,12 @@ export function createPredictionsRouter(pool: DbPool, config: AppConfig) {
 
   router.get("/me", requireAuth, async (req, res, next) => {
     try {
-      const matchId = req.params.id!;
+      const matchId = String(req.params.id);
       const userId = req.auth!.userId;
       const result = await pool.query<{
         id: string;
         match_id: string;
+        cycle_number: number;
         user_id: string;
         innings: number;
         over_number: number;
@@ -109,10 +146,39 @@ export function createPredictionsRouter(pool: DbPool, config: AppConfig) {
         status: PredictionDto["status"];
         created_at: Date;
         scored_at: Date | null;
+        actual_runs: number | null;
+        winning_bucket: PredictionDto["bucket"] | null;
+        over_started: boolean;
       }>(
-        `SELECT * FROM predictions
-         WHERE match_id = $1 AND user_id = $2
-         ORDER BY innings DESC, over_number DESC
+        `SELECT
+           p.id,
+           p.match_id,
+           p.cycle_number,
+           p.user_id,
+           p.innings,
+           p.over_number,
+           p.bucket,
+           p.points_awarded,
+           p.status,
+           p.created_at,
+           p.scored_at,
+           r.total_runs AS actual_runs,
+           r.winning_bucket,
+           EXISTS (
+             SELECT 1 FROM balls b
+             WHERE b.match_id = p.match_id
+               AND b.cycle_number = p.cycle_number
+               AND b.innings = p.innings
+               AND b.over_number = p.over_number
+           ) AS over_started
+         FROM predictions p
+         LEFT JOIN prediction_over_results r
+           ON r.match_id = p.match_id
+          AND r.cycle_number = p.cycle_number
+          AND r.innings = p.innings
+          AND r.over_number = p.over_number
+         WHERE p.match_id = $1 AND p.user_id = $2
+         ORDER BY p.cycle_number DESC, p.innings DESC, p.over_number DESC
          LIMIT 50`,
         [matchId, userId]
       );
@@ -121,12 +187,16 @@ export function createPredictionsRouter(pool: DbPool, config: AppConfig) {
         predictions: result.rows.map((row) => ({
           id: row.id,
           matchId: row.match_id,
+          cycleNumber: row.cycle_number,
           userId: row.user_id,
           innings: row.innings,
           over: row.over_number,
           bucket: row.bucket,
           pointsAwarded: row.points_awarded,
           status: row.status,
+          displayStatus: computeDisplayStatus(row),
+          actualRuns: row.actual_runs,
+          winningBucket: row.winning_bucket,
           createdAt: row.created_at.toISOString(),
           scoredAt: row.scored_at ? row.scored_at.toISOString() : null
         }))

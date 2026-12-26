@@ -21,15 +21,13 @@
     "db:migrate": "npm run migrate --workspace=@krikbuzz/database",
     "db:seed": "npm run seed --workspace=@krikbuzz/database",
     "test": "npm test --workspaces --if-present",
+    "test:e2e": "playwright test",
     "test:load": "node tests/load/ws-load-test.mjs",
+    "lint": "eslint apps packages --max-warnings=250",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
     "vitest": "^3.0.7"
-  },
-  "dependencies": {
-    "@krikbuzz/match-engine": "^1.0.0",
-    "@supabase/supabase-js": "^2.121.0"
   }
 }

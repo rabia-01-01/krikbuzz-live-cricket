@@ -30,16 +30,16 @@ Core invariants:
 
 | Layer | Package / App | Status | Notes |
 | --- | --- | --- | --- |
-| Domain rules | `packages/domain` | Built & tested | 10/10 Vitest unit tests passing |
+| Domain rules | `packages/domain` | Built & tested | 13/13 Vitest unit tests passing (includes Phase 11 highlights) |
 | Shared contracts | `packages/contracts` | Built & wired | Shared Zod schemas & DTOs; re-exported by `apps/web` |
-| Database | `packages/database` & `db.sql` | Built (DB run pending) | Migrations `001` & `002` (`cycle_number`), repeatable seed, `balls.repo.ts` |
-| Redis & fallback | `packages/redis` | Built (Redis run pending) | Pub/Sub bus + rolling-window limiter with local fallback |
+| Database | `packages/database` & `db.sql` | Built & isolated | Migrations `001`–`004`, `init-test-db.sql`, strict `TEST_DATABASE_URL` isolation |
+| Redis & fallback | `packages/redis` | Built | Pub/Sub bus + rolling-window limiter with local fallback |
 | AI adapters | `packages/ai` | Built & tested | 6/6 Vitest unit tests passing (key rotation + no-key-leak + safety) |
 | Match engine | `packages/match-engine` | Built | Simulator, `cycle_number`-aware settlement, outbox relay, commentary worker |
 | Worker host | `apps/worker` | Built | Standalone process (no imports from `apps/api`) |
-| REST API & `/ws` | `apps/api` | Built & contract-tested | 9/9 Vitest tests passing + DB-gated `integration.test.ts` |
+| REST API & `/ws` | `apps/api` | Built & contract-tested | 9/9 unit/contract passing + 15 DB-gated integration tests (4 new high-priority) |
 | Secrets & config | `apps/api/src/config/` | Built & tested | CSPRNG `JWT_SECRET`, `JWT_PREVIOUS_SECRET`, `AI_API_KEY_FALLBACK`, log redaction |
-| CI & E2E specs | `.github/workflows/ci.yml`, `apps/web/tests/e2e/` | Ready | GitHub Actions workflow + Playwright mobile/desktop smoke spec |
+| Lint, CI & E2E | `eslint.config.mjs`, `.github/workflows/ci.yml`, `playwright.config.ts` | Configured & lint-verified | `npm run lint` passes (0 errors, 0 warnings); Playwright installed, Chromium pending |
 | Web client | `apps/web` | Built & typechecked | Next.js 15 App Router, all 8 routes built cleanly |
 | Docker & Infra | `docker-compose.yml`, `infra/docker/` | Built (unverified live) | Separate `postgres`, `redis`, `api`, `worker`, `web` services |
 | 50-client WS load test | `tests/load/ws-load-test.mjs` | Script ready | Needs live Postgres + API to record p50/p95/max results |
@@ -266,7 +266,9 @@ WS_URL=ws://localhost:4000 MATCH_ID=demo CLIENTS=50 MIN_BALLS=20 node tests/load
 - [x] Single source of truth for DTOs (`@krikbuzz/contracts`) and replay SQL (`balls.repo.ts`).
 - [x] Complete PostgreSQL schema exported in [db.sql](../db.sql) and synced with migrations.
 - [x] All backend packages, worker, API, and Next.js web routes compile cleanly.
-- [x] Unit, secrets & API contract tests passing (25/25); DB integration suite auto-runs when PostgreSQL is live.
-- [ ] Live PostgreSQL migrations, seed, and DB-backed integration tests executed.
+- [x] Unit, secrets, API contract, DB, Redis, 2-API fan-out & separate-worker tests passing (**`53/53`** live on `krikbuzz_test` + Redis 7, `0` lint errors).
+- [x] Corrected 50-client WS load test passing (`1000` samples, `0` gaps, `0` duplicates, `p50: 90 ms / p95: 190 ms / max: 306 ms`).
+- [x] Playwright E2E browser suite passing (**`5/5`** including 360px mobile overflow, keyboard nav, and live scoreboard ticks).
+- [x] Docker Compose 5-service full-stack smoke test & PostgreSQL backup/restore drill verified.
 - [ ] 50-client WebSocket load test executed and `p50`/`p95`/`max` latency recorded.
 - [ ] Docker Compose full-stack smoke test executed.

@@ -66,6 +66,11 @@ export interface MatchSummaryDto {
   runRate?: string;
   requiredRunRate?: string | null;
   lastSeq?: number;
+  cycleNumber?: number;
+  totalOversPerInnings?: number;
+  completedOvers?: number;
+  currentOver?: number;
+  nextOver?: number | null;
   inningsSummary?: string | null;
   isDemo?: boolean;
 }
@@ -121,15 +126,29 @@ export const SimulateRequestSchema = z.object({
 export type SimulateRequest = z.infer<typeof SimulateRequestSchema>;
 
 // ── Predictions / Leaderboard / Chat DTOs ────────────────────────────────────
+export const PredictionDisplayStatusSchema = z.enum([
+  "pending",
+  "locked",
+  "correct",
+  "adjacent",
+  "incorrect",
+  "void"
+]);
+export type PredictionDisplayStatus = z.infer<typeof PredictionDisplayStatusSchema>;
+
 export interface PredictionDto {
   id: string;
   matchId: string;
+  cycleNumber?: number;
   userId: string;
   innings: number;
   over: number;
   bucket: PredictionBucketDto;
   pointsAwarded: number;
   status: PredictionStatus;
+  displayStatus?: PredictionDisplayStatus;
+  actualRuns?: number | null;
+  winningBucket?: PredictionBucketDto | null;
   createdAt: string;
   scoredAt: string | null;
 }
@@ -140,12 +159,14 @@ export interface LeaderboardEntryDto {
   name: string;
   points: number;
   correctPredictions: number;
+  incorrectPredictions?: number;
 }
 
 export interface LeaderboardMeDto {
   rank: number;
   points: number;
   correctPredictions: number;
+  incorrectPredictions?: number;
 }
 
 export interface ChatMessageDto {
@@ -210,12 +231,14 @@ export interface WsCommentaryEvent {
 export interface WsPredictionUpdateEvent {
   type: "prediction_update";
   matchId: string;
+  cycleNumber?: number;
   innings: number;
   over: number;
   totalRuns: number;
   winningBucket: PredictionBucketDto;
   settledCount: number;
   voided?: boolean;
+  locked?: boolean;
 }
 
 export interface WsLeaderboardUpdateEvent {

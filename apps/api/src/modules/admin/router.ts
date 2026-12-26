@@ -58,11 +58,17 @@ export function createAdminRouter(options: {
   router.get("/status", async (_req, res, next) => {
     try {
       const dbOk = await checkDatabaseHealth(options.pool);
-      const matchRes = await options.pool.query<{ last_seq: string; status: string; current_innings: number }>(
-        "SELECT last_seq, status, current_innings FROM matches WHERE id = 'demo'"
+      const matchRes = await options.pool.query<{
+        last_seq: string;
+        status: string;
+        current_innings: number;
+        simulator_paused: boolean;
+      }>(
+        "SELECT last_seq, status, current_innings, simulator_paused FROM matches WHERE id = 'demo'"
       );
       const demo = matchRes.rows[0];
       const sim = options.getSimulator();
+      const paused = Boolean(demo?.simulator_paused);
 
       res.json({
         services: {
@@ -75,7 +81,8 @@ export function createAdminRouter(options: {
         },
         simulator: {
           embedded: options.config.embedWorker,
-          running: sim ? sim.isRunning() : false,
+          running: !paused && (sim ? sim.isRunning() : true),
+          paused,
           isLeader: sim ? sim.isLeader() : false,
           intervalMs: sim ? sim.getIntervalMs() : options.config.simulatorIntervalMs,
           demoLastSeq: Number(demo?.last_seq ?? 0),
@@ -88,24 +95,30 @@ export function createAdminRouter(options: {
     }
   });
 
-  router.post("/simulator/pause", (_req, res) => {
-    const sim = options.getSimulator();
-    if (!sim) {
-      sendError(res, 409, "SIMULATOR_EXTERNAL", "Simulator is running in a separate worker process.");
-      return;
+  router.post("/simulator/pause", async (_req, res, next) => {
+    try {
+      await options.pool.query(
+        "UPDATE matches SET simulator_paused = TRUE, updated_at = NOW() WHERE id = 'demo'"
+      );
+      const sim = options.getSimulator();
+      if (sim) sim.pause();
+      res.json({ running: false, paused: true });
+    } catch (err) {
+      next(err);
     }
-    sim.pause();
-    res.json({ running: sim.isRunning() });
   });
 
-  router.post("/simulator/resume", (_req, res) => {
-    const sim = options.getSimulator();
-    if (!sim) {
-      sendError(res, 409, "SIMULATOR_EXTERNAL", "Simulator is running in a separate worker process.");
-      return;
+  router.post("/simulator/resume", async (_req, res, next) => {
+    try {
+      await options.pool.query(
+        "UPDATE matches SET simulator_paused = FALSE, updated_at = NOW() WHERE id = 'demo'"
+      );
+      const sim = options.getSimulator();
+      if (sim) sim.resume();
+      res.json({ running: true, paused: false });
+    } catch (err) {
+      next(err);
     }
-    sim.resume();
-    res.json({ running: sim.isRunning() });
   });
 
   return router;

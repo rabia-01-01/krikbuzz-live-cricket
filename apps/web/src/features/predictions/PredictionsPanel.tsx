@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch, ApiClientError, getStoredUser } from "@/lib/api";
-import type { BallItem, MatchSummary, PredictionItem } from "@/lib/types";
+import type { MatchSummary, PredictionItem } from "@/lib/types";
 
 const BUCKETS: Array<{ value: "0-5" | "6-10" | "11+"; label: string; hint: string }> = [
   { value: "0-5", label: "0–5 runs", hint: "Tight over" },
@@ -11,16 +11,34 @@ const BUCKETS: Array<{ value: "0-5" | "6-10" | "11+"; label: string; hint: strin
   { value: "11+", label: "11+ runs", hint: "Big over" }
 ];
 
+function badgeFor(p: PredictionItem): { label: string; className: string } {
+  const display = p.displayStatus ?? p.status;
+  switch (display) {
+    case "correct":
+      return { label: `Correct (+${p.pointsAwarded} pts)`, className: "bg-emerald-500/20 text-emerald-300" };
+    case "adjacent":
+      return { label: `Adjacent (+${p.pointsAwarded} pts)`, className: "bg-sky-500/20 text-sky-300" };
+    case "incorrect":
+      return { label: `Incorrect (${p.pointsAwarded} pts)`, className: "bg-red-500/20 text-red-300" };
+    case "locked":
+      return { label: "Locked", className: "bg-purple-500/20 text-purple-200" };
+    case "void":
+      return { label: "Void (0 pts)", className: "bg-slate-700 text-slate-300" };
+    default:
+      return { label: "Pending", className: "bg-amber-500/15 text-amber-300" };
+  }
+}
+
 export function PredictionsPanel({
   matchId,
   match,
-  balls,
-  lastSettlement
+  lastSettlement,
+  predictionRevision = 0
 }: {
   matchId: string;
   match: MatchSummary;
-  balls: BallItem[];
-  lastSettlement: { over: number; totalRuns: number; winningBucket: string } | null;
+  lastSettlement: { innings?: number; over: number; totalRuns: number; winningBucket: string } | null;
+  predictionRevision?: number;
 }) {
   const [user, setUser] = useState(getStoredUser());
   const [selected, setSelected] = useState<"0-5" | "6-10" | "11+">("6-10");
@@ -28,10 +46,17 @@ export function PredictionsPanel({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
+  // Authoritative server-computed innings, cycle & next over (never sum cross-cycle balls on client!)
   const innings = match.currentInnings ?? 1;
-  const currentInningsBalls = balls.filter((b) => b.innings === innings);
-  const legalCount = currentInningsBalls.filter((b) => b.isLegal).length;
-  const nextOver = Math.floor(legalCount / 6) + 2;
+  const cycleNumber = match.cycleNumber ?? 1;
+  const nextOver =
+    match.nextOver !== undefined
+      ? match.nextOver
+      : match.completedOvers !== undefined
+        ? match.completedOvers + 2 <= (match.totalOversPerInnings ?? 20)
+          ? match.completedOvers + 2
+          : null
+        : null;
 
   const loadMine = useCallback(async () => {
     if (!getStoredUser()) return;
@@ -48,14 +73,20 @@ export function PredictionsPanel({
   useEffect(() => {
     setUser(getStoredUser());
     void loadMine();
-  }, [loadMine, lastSettlement]);
+  }, [loadMine, lastSettlement, predictionRevision]);
 
-  const existingForNext = myPredictions.find(
-    (p) => p.innings === innings && p.over === nextOver
-  );
+  const existingForNext =
+    nextOver !== null
+      ? myPredictions.find(
+          (p) =>
+            (p.cycleNumber ?? cycleNumber) === cycleNumber &&
+            p.innings === innings &&
+            p.over === nextOver
+        )
+      : undefined;
 
   const handleSubmit = async () => {
-    if (existingForNext || submitting) return;
+    if (nextOver === null || existingForNext || submitting) return;
     setSubmitting(true);
     setFeedback(null);
     try {
@@ -63,7 +94,10 @@ export function PredictionsPanel({
         method: "POST",
         body: JSON.stringify({ innings, over: nextOver, bucket: selected })
       });
-      setFeedback({ type: "ok", text: `Prediction locked in: ${selected} runs for Innings ${innings}, Over ${nextOver}.` });
+      setFeedback({
+        type: "ok",
+        text: `Prediction locked in: ${selected} runs for Innings ${innings}, Over ${nextOver}.`
+      });
       await loadMine();
     } catch (err) {
       setFeedback({
@@ -82,7 +116,9 @@ export function PredictionsPanel({
           <div>
             <h2 className="text-base font-bold text-white">Predict Next Over</h2>
             <p className="text-xs text-slate-400">
-              Innings {innings} · Over {nextOver} — locks as soon as the first ball of Over {nextOver} is bowled.
+              {nextOver !== null
+                ? `Innings ${innings} · Over ${nextOver} — locks as soon as the first ball of Over ${nextOver} is bowled.`
+                : `Innings ${innings} is on its final over — next predictions open when the next innings starts.`}
             </p>
           </div>
           <span className="rounded bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-300">
@@ -92,6 +128,7 @@ export function PredictionsPanel({
 
         {lastSettlement && (
           <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+            {lastSettlement.innings ? `Innings ${lastSettlement.innings} · ` : ""}
             Over {lastSettlement.over} settled: <strong>{lastSettlement.totalRuns} runs</strong> (winning bucket{" "}
             <strong>{lastSettlement.winningBucket}</strong>).
           </div>
@@ -108,10 +145,14 @@ export function PredictionsPanel({
             </Link>{" "}
             to submit predictions and climb the leaderboard.
           </div>
+        ) : nextOver === null ? (
+          <div className="mt-4 rounded-lg border border-stadium-border bg-stadium-surface p-3 text-xs text-slate-300">
+            Waiting for the next innings to begin before accepting predictions.
+          </div>
         ) : existingForNext ? (
           <div className="mt-4 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-200">
             You picked <strong>{existingForNext.bucket}</strong> runs for Over {nextOver} (status:{" "}
-            <strong>{existingForNext.status}</strong>).
+            <strong>{badgeFor(existingForNext).label}</strong>).
           </div>
         ) : (
           <>
@@ -159,32 +200,27 @@ export function PredictionsPanel({
         <div className="rounded-xl border border-stadium-border bg-stadium-card p-4">
           <h3 className="mb-2 text-sm font-bold text-slate-100">Your Predictions</h3>
           <ul className="divide-y divide-stadium-border/60 text-xs">
-            {myPredictions.slice(0, 10).map((p) => (
-              <li key={p.id} className="flex items-center justify-between py-2">
-                <span className="text-slate-300">
-                  Inn {p.innings} · Over {p.over} — <strong>{p.bucket}</strong>
-                </span>
-                <span
-                  className={`rounded px-2 py-0.5 font-semibold ${
-                    p.status === "pending"
-                      ? "bg-amber-500/15 text-amber-300"
-                      : p.status === "void"
-                        ? "bg-slate-700 text-slate-300"
-                        : p.pointsAwarded === 10
-                          ? "bg-emerald-500/20 text-emerald-300"
-                          : p.pointsAwarded === 3
-                            ? "bg-sky-500/20 text-sky-300"
-                            : "bg-red-500/20 text-red-300"
-                  }`}
-                >
-                  {p.status === "pending"
-                    ? "Pending"
-                    : p.status === "void"
-                      ? "Void (0)"
-                      : `+${p.pointsAwarded} pts`}
-                </span>
-              </li>
-            ))}
+            {myPredictions.slice(0, 15).map((p) => {
+              const badge = badgeFor(p);
+              return (
+                <li key={p.id} className="space-y-1 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-200">
+                      Inn {p.innings} · Over {p.over} — picked <strong>{p.bucket}</strong>
+                    </span>
+                    <span className={`shrink-0 rounded px-2 py-0.5 font-semibold ${badge.className}`}>
+                      {badge.label}
+                    </span>
+                  </div>
+                  {p.status === "scored" && p.actualRuns !== null && p.actualRuns !== undefined && (
+                    <p className="text-[11px] text-slate-400">
+                      Actual: <strong>{p.actualRuns} runs</strong> · Winning bucket:{" "}
+                      <strong>{p.winningBucket}</strong>
+                    </p>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

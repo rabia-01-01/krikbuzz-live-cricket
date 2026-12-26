@@ -5,7 +5,8 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { checkDatabaseHealth, createDatabasePool, runMigrations, seedDatabase, type DbPool } from "./index.js";
 
-const dbUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+// Strictly use TEST_DATABASE_URL so integration tests never mutate the dev database.
+const dbUrl = process.env.TEST_DATABASE_URL;
 let pool: DbPool | null = null;
 let dbReachable = false;
 
@@ -201,5 +202,27 @@ describe.skipIf(!dbReachable)("Phase 2: database schema, constraints, triggers &
       expect(row.legal_balls).toBe(raw.rows[0]!.legal_balls);
       expect(row.overs_display).toBe(`${Math.floor(legal / 6)}.${legal % 6}`);
     }
+  });
+
+  it("enables Supabase RLS on all public tables and sets security_invoker on v_innings_scorecard", async () => {
+    const rlsRes = await pool!.query<{ relname: string; relrowsecurity: boolean }>(
+      `SELECT c.relname, c.relrowsecurity
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r'
+         AND c.relname IN ('users','matches','players','balls','predictions','prediction_over_results','chat_messages','ai_jobs','outbox_events','innings_summaries')`
+    );
+    expect(rlsRes.rows.length).toBe(10);
+    for (const row of rlsRes.rows) {
+      expect(row.relrowsecurity).toBe(true);
+    }
+
+    const viewOpts = await pool!.query<{ reloptions: string[] | null }>(
+      `SELECT c.reloptions
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relname = 'v_innings_scorecard'`
+    );
+    expect(viewOpts.rows[0]?.reloptions).toContain("security_invoker=true");
   });
 });

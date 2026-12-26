@@ -5,12 +5,25 @@ const { Pool } = pg;
 export type DbPool = pg.Pool;
 export type DbClient = pg.PoolClient;
 
+function shouldUseSsl(connectionString: string): boolean {
+  const lower = connectionString.toLowerCase();
+  if (lower.includes("sslmode=disable")) return false;
+  return (
+    lower.includes("supabase.co") ||
+    lower.includes("supabase.com") ||
+    lower.includes("sslmode=require") ||
+    lower.includes("ssl=true")
+  );
+}
+
 export function createDatabasePool(connectionString: string): DbPool {
+  const useSsl = shouldUseSsl(connectionString);
   return new Pool({
     connectionString,
     max: 20,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000
+    connectionTimeoutMillis: 5_000,
+    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {})
   });
 }
 

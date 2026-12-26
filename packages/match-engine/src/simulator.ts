@@ -4,6 +4,7 @@ import type { BallDto, ExtraType, WsBallEvent, WsMatchStatusEvent } from "@krikb
 import { withTransaction, type DbPool } from "@krikbuzz/database";
 import {
   settleCompletedOverInTx,
+  settlePendingCompletedOversInTx,
   voidIncompleteOverPredictionsInTx
 } from "./settlement.js";
 
@@ -110,7 +111,7 @@ export async function simulateDeliveries(
       let battingTeamId = match.batting_team_id;
       let bowlingTeamId = match.bowling_team_id;
       let target = match.target;
-      let status = match.status;
+      const status = match.status;
 
       // If previous step left demo match completed, start a fresh cycle with monotonically increasing seq
       if (status === "completed") {
@@ -120,7 +121,6 @@ export async function simulateDeliveries(
           battingTeamId = match.team_a_id;
           bowlingTeamId = match.team_b_id;
           target = null;
-          status = "live";
           await client.query(
             `UPDATE matches
              SET status = 'live', cycle_number = $2, current_innings = 1,
@@ -312,6 +312,36 @@ export async function simulateDeliveries(
         [matchId, ballDto.id]
       );
 
+      // Emit prediction lock notification when the first ball of an over commits
+      if (ballInOver === 1) {
+        const lockCountRes = await client.query<{ cnt: string }>(
+          `SELECT COUNT(*) AS cnt FROM predictions
+           WHERE match_id = $1 AND cycle_number = $2 AND innings = $3 AND over_number = $4 AND status = 'pending'`,
+          [matchId, cycleNumber, innings, overNumber]
+        );
+        const lockedCount = Number(lockCountRes.rows[0]?.cnt ?? 0);
+        if (lockedCount > 0) {
+          await client.query(
+            `INSERT INTO outbox_events (match_id, event_type, payload)
+             VALUES ($1, 'prediction_update', $2::jsonb)`,
+            [
+              matchId,
+              JSON.stringify({
+                type: "prediction_update",
+                matchId,
+                cycleNumber,
+                innings,
+                over: overNumber,
+                totalRuns: 0,
+                winningBucket: "0-5",
+                settledCount: lockedCount,
+                locked: true
+              })
+            ]
+          );
+        }
+      }
+
       // Check if over just completed (strictly 6 legal balls)
       const legalBallsAfter = legalBallsBefore + (outcome.isLegal ? 1 : 0);
       const wicketsAfter = wicketsBefore + (outcome.isWicket ? 1 : 0);
@@ -431,7 +461,17 @@ export function startDemoSimulator(options: {
         return;
       }
 
+      // Check persisted pause flag so admin pause/resume works across separate API/worker processes
+      const pauseRes = await client.query<{ simulator_paused: boolean }>(
+        "SELECT simulator_paused FROM matches WHERE id = 'demo'"
+      );
+      if (pauseRes.rows[0]?.simulator_paused) {
+        return;
+      }
+
       const result = await simulateDeliveries(options.pool, "demo", 1, options.seed);
+      // Restart-safe catch-up: ensure no completed over ever leaves predictions Pending
+      await withTransaction(options.pool, (c) => settlePendingCompletedOversInTx(c, "demo"));
       const latest = result.generated[result.generated.length - 1];
       if (latest) {
         lastGeneratedSeq = latest.seq;

@@ -86,6 +86,12 @@ async function buildMatchSummary(pool: DbPool, match: MatchRow): Promise<MatchSu
       ? calculateRequiredRunRate(match.target, inn2.runs, inn2.legalBalls, match.total_overs_per_innings * 6)
       : null;
 
+  const candidateNextOver = active.completedOvers + 2;
+  const nextOver =
+    match.status !== "completed" && candidateNextOver <= match.total_overs_per_innings
+      ? candidateNextOver
+      : null;
+
   return {
     id: match.id,
     title: match.title,
@@ -113,6 +119,11 @@ async function buildMatchSummary(pool: DbPool, match: MatchRow): Promise<MatchSu
     runRate: active.runRate,
     requiredRunRate,
     lastSeq: Number(match.last_seq),
+    cycleNumber: match.cycle_number,
+    totalOversPerInnings: match.total_overs_per_innings,
+    completedOvers: active.completedOvers,
+    currentOver: Math.min(active.currentOverNumber, match.total_overs_per_innings),
+    nextOver,
     inningsSummary: match.innings_summary,
     isDemo: match.is_demo
   };

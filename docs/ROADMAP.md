@@ -761,6 +761,11 @@ For every phase, record:
 
 Do not mark a phase `Verified` because code exists or a unit test passes. Use the phase's exit criteria and integration evidence.
 
+### Verified Milestone Snapshot (2026-12-24, `main` @ `edce712` + uncommitted fixes)
+
+- **Verified:** M0–M9 (Phases 0–10): `npm run lint` (`0/0`), `build:backend` & web `typecheck` pass, **`53/53` Vitest tests live** on isolated `krikbuzz_test` + Redis 7, **`5/5` Playwright E2E** (`11.5s`), corrected **50-client WS load test** (`1000` samples, `0` gaps, `0` duplicates, `p50: 90 ms / p95: 190 ms / max: 306 ms`), 5-service Docker Compose stack healthy, separate-worker admin pause/resume (`005_simulator_paused.sql`), backup/restore drill verified, zero secrets in logs.
+- **Remaining / Optional (M10 / Phase 11):** Cloud HTTPS/WSS hosting deployment, GitHub Actions CI run on remote push, live keyed AI provider smoke test (deterministic fallback verified), and optional bonuses (worker-persisted innings summaries, service worker/IndexedDB offline cache, Web Push, Voice Ask, 100k-fan scaling benchmarks).
+
 ### Current recommended next action
 
 Start with **Phase 0**, then immediately complete the live PostgreSQL/Redis migration, seed, and Docker smoke-test work in Phases 1–2. The implementation-plan snapshot indicates that substantial code and unit/API contract coverage already exist; the biggest known gap is proving the integrated system against real services, followed by replay-race and 50-client load verification.

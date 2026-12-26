@@ -35,7 +35,8 @@ export default function MatchCentrePage() {
     loading,
     error,
     announcement,
-    lastPredictionSettlement
+    lastPredictionSettlement,
+    predictionRevision
   } = useMatchRealtime(matchId);
 
   if (loading) {
@@ -98,8 +99,8 @@ export default function MatchCentrePage() {
               <PredictionsPanel
                 matchId={matchId}
                 match={match}
-                balls={balls}
                 lastSettlement={lastPredictionSettlement}
+                predictionRevision={predictionRevision}
               />
               <ChatPanel matchId={matchId} messages={chatMessages} />
             </div>
@@ -110,12 +111,16 @@ export default function MatchCentrePage() {
           <PredictionsPanel
             matchId={matchId}
             match={match}
-            balls={balls}
             lastSettlement={lastPredictionSettlement}
+            predictionRevision={predictionRevision}
           />
         )}
         {activeTab === "leaderboard" && (
-          <LeaderboardPanel matchId={matchId} liveLeaderboard={leaderboard} />
+          <LeaderboardPanel
+            matchId={matchId}
+            liveLeaderboard={leaderboard}
+            predictionRevision={predictionRevision}
+          />
         )}
         {activeTab === "chat" && <ChatPanel matchId={matchId} messages={chatMessages} />}
         {activeTab === "ask" && <AskMatchPanel matchId={matchId} />}

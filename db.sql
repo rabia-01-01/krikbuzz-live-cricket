@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS matches (
   last_seq                BIGINT NOT NULL DEFAULT 0 CHECK (last_seq >= 0),
   cycle_number            INTEGER NOT NULL DEFAULT 1 CHECK (cycle_number >= 1),
   is_demo                 BOOLEAN NOT NULL DEFAULT FALSE,
+  simulator_paused        BOOLEAN NOT NULL DEFAULT FALSE,
   innings_summary         TEXT,
   created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()

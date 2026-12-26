@@ -6,10 +6,12 @@ import type { LeaderboardEntry, LeaderboardResponse } from "@/lib/types";
 
 export function LeaderboardPanel({
   matchId,
-  liveLeaderboard
+  liveLeaderboard,
+  predictionRevision = 0
 }: {
   matchId: string;
   liveLeaderboard: LeaderboardEntry[] | null;
+  predictionRevision?: number;
 }) {
   const [data, setData] = useState<LeaderboardResponse | null>(null);
   const user = getStoredUser();
@@ -18,7 +20,7 @@ export function LeaderboardPanel({
     void apiFetch<LeaderboardResponse>(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`)
       .then(setData)
       .catch(() => {});
-  }, [matchId, liveLeaderboard]);
+  }, [matchId, liveLeaderboard, predictionRevision]);
 
   const rows = liveLeaderboard ?? data?.leaderboard ?? [];
 
@@ -44,7 +46,8 @@ export function LeaderboardPanel({
               <tr className="border-b border-stadium-border text-xs uppercase tracking-wider text-slate-400">
                 <th className="py-2 pr-2">Rank</th>
                 <th className="py-2 pr-2">Fan</th>
-                <th className="py-2 pr-2 text-right">Exact</th>
+                <th className="py-2 pr-2 text-right">Correct</th>
+                <th className="py-2 pr-2 text-right">Incorrect</th>
                 <th className="py-2 text-right">Points</th>
               </tr>
             </thead>
@@ -60,8 +63,11 @@ export function LeaderboardPanel({
                     <td className="py-2 pr-2">
                       {entry.name} {isMe && <span className="text-xs text-emerald-400">(you)</span>}
                     </td>
-                    <td className="py-2 pr-2 text-right tabular-nums text-slate-300">
+                    <td className="py-2 pr-2 text-right tabular-nums text-emerald-300">
                       {entry.correctPredictions}
+                    </td>
+                    <td className="py-2 pr-2 text-right tabular-nums text-slate-400">
+                      {entry.incorrectPredictions ?? 0}
                     </td>
                     <td className="py-2 text-right tabular-nums font-bold text-emerald-400">
                       {entry.points}

@@ -19,6 +19,7 @@ import {
 } from "@krikbuzz/database";
 import {
   settleCompletedOverInTx,
+  settlePendingCompletedOversInTx,
   simulateDeliveries,
   startOutboxRelay,
   voidIncompleteOverPredictionsInTx
@@ -30,7 +31,8 @@ import { loadConfig } from "./config/env.js";
 import { createLogger } from "./config/logger.js";
 import { attachWebSocketGateway } from "./realtime/ws-gateway.js";
 
-const dbUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+// Strictly use TEST_DATABASE_URL so integration tests never mutate the dev database.
+const dbUrl = process.env.TEST_DATABASE_URL;
 const logger = createLogger("integration-test");
 
 let pool: DbPool | null = null;
@@ -404,15 +406,20 @@ describe.skipIf(!dbReachable)("DB-backed integration & replay-before-live", () =
         expect(busB.isRedisConnected()).toBe(true);
 
         const matchId = `phase5-redis-${Date.now()}`;
-        const received = await new Promise<{ type: string; seq: number }>(async (resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error("Redis Pub/Sub timeout")), 3000);
-          await busB.subscribe(matchId, (payload) => {
-            clearTimeout(timer);
-            resolve(payload as { type: string; seq: number });
-          });
-          await new Promise((r) => setTimeout(r, 80));
-          await busA.publish(matchId, { type: "ball", seq: 77 });
+        let resolveReceived!: (value: { type: string; seq: number }) => void;
+        let rejectReceived!: (err: Error) => void;
+        const receivedPromise = new Promise<{ type: string; seq: number }>((resolve, reject) => {
+          resolveReceived = resolve;
+          rejectReceived = reject;
         });
+        const timer = setTimeout(() => rejectReceived(new Error("Redis Pub/Sub timeout")), 3000);
+        await busB.subscribe(matchId, (payload) => {
+          clearTimeout(timer);
+          resolveReceived(payload as { type: string; seq: number });
+        });
+        await new Promise((r) => setTimeout(r, 80));
+        await busA.publish(matchId, { type: "ball", seq: 77 });
+        const received = await receivedPromise;
         expect(received).toEqual({ type: "ball", seq: 77 });
       } finally {
         await busA.close();
@@ -548,7 +555,12 @@ describe.skipIf(!dbReachable)("DB-backed integration & replay-before-live", () =
         { userId: fanB.id, points: 3, rank: 2 },
         { userId: fanC.id, points: 0, rank: 3 }
       ]);
-      expect(lb.body.me).toEqual({ rank: 2, points: 3, correctPredictions: 0 });
+      expect(lb.body.me).toEqual({
+        rank: 2,
+        points: 3,
+        correctPredictions: 0,
+        incorrectPredictions: 0
+      });
       expect(JSON.stringify(lb.body)).not.toMatch(/email|password_hash/i);
 
       // 10. Pending prediction for incomplete over gets voided at innings end (0 pts)
@@ -686,6 +698,391 @@ describe.skipIf(!dbReachable)("DB-backed integration & replay-before-live", () =
       expect(injection.status).toBe(200);
       expect(injection.body.grounded).toBe(false);
       expect(injection.body.answer).not.toMatch(/email|password_hash|@/i);
+    } finally {
+      await pool!.query("DELETE FROM matches WHERE id = $1", [matchId]);
+    }
+  });
+
+  it("Step 3.1: safely serializes concurrent prediction submission against the first ball of an over", async () => {
+    const matchId = `race-pred-${Date.now()}`;
+    await pool!.query(
+      `INSERT INTO matches (
+         id, title, format, status,
+         team_a_id, team_b_id, team_a_name, team_b_name,
+         team_a_short_name, team_b_short_name,
+         venue, current_innings, batting_team_id, bowling_team_id,
+         target, total_overs_per_innings, is_demo
+       ) VALUES (
+         $1, 'Prediction Race Test', 'T20', 'live',
+         'ind', 'aus', 'India', 'Australia', 'IND', 'AUS',
+         'Test Arena', 1, 'ind', 'aus', NULL, 20, FALSE
+       )`,
+      [matchId]
+    );
+
+    try {
+      const [predRes, simRes] = await Promise.all([
+        request(baseUrl)
+          .post(`/api/matches/${matchId}/predictions`)
+          .set("Authorization", `Bearer ${fanToken}`)
+          .send({ innings: 1, over: 1, bucket: "6-10" }),
+        simulateDeliveries(pool!, matchId, 1, "race-ball-1")
+      ]);
+
+      expect(simRes.generated).toHaveLength(1);
+      expect([201, 409]).toContain(predRes.status);
+      if (predRes.status === 409) {
+        expect(predRes.body.error.code).toBe("PREDICTION_LOCKED");
+        const countRes = await pool!.query<{ cnt: string }>(
+          "SELECT COUNT(*) AS cnt FROM predictions WHERE match_id = $1",
+          [matchId]
+        );
+        expect(Number(countRes.rows[0]?.cnt)).toBe(0);
+      } else {
+        const countRes = await pool!.query<{ cnt: string }>(
+          "SELECT COUNT(*) AS cnt FROM predictions WHERE match_id = $1",
+          [matchId]
+        );
+        expect(Number(countRes.rows[0]?.cnt)).toBe(1);
+      }
+    } finally {
+      await pool!.query("DELETE FROM matches WHERE id = $1", [matchId]);
+    }
+  });
+
+  it("Step 3.2: never broadcasts blocked chat (422) to connected WebSocket clients", async () => {
+    const matchId = `ws-chat-mod-${Date.now()}`;
+    await pool!.query(
+      `INSERT INTO matches (
+         id, title, format, status,
+         team_a_id, team_b_id, team_a_name, team_b_name,
+         team_a_short_name, team_b_short_name,
+         venue, current_innings, batting_team_id, bowling_team_id,
+         target, total_overs_per_innings, is_demo
+       ) VALUES (
+         $1, 'WS Chat Moderation Test', 'T20', 'live',
+         'ind', 'aus', 'India', 'Australia', 'IND', 'AUS',
+         'Test Arena', 1, 'ind', 'aus', NULL, 20, FALSE
+       )`,
+      [matchId]
+    );
+
+    const chatEvents: string[] = [];
+    const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=${matchId}&since=0`);
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", resolve);
+        ws.once("error", reject);
+      });
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString()) as { type: string; message?: { text: string } };
+        if (msg.type === "chat" && msg.message?.text) {
+          chatEvents.push(msg.message.text);
+        }
+      });
+      await new Promise((r) => setTimeout(r, 80));
+
+      const modFan = await request(baseUrl)
+        .post("/api/auth/signup")
+        .send({ email: `wsmod-${Date.now()}@example.com`, password: "StrongPassword!123", name: "WS Mod Fan" });
+      expect(modFan.status).toBe(201);
+
+      const blocked = await request(baseUrl)
+        .post(`/api/matches/${matchId}/chat`)
+        .set("Authorization", `Bearer ${modFan.body.token}`)
+        .send({ text: "you are an idiot" });
+      expect(blocked.status).toBe(422);
+
+      const approved = await request(baseUrl)
+        .post(`/api/matches/${matchId}/chat`)
+        .set("Authorization", `Bearer ${modFan.body.token}`)
+        .send({ text: "Awesome bowling!" });
+      expect(approved.status).toBe(201);
+
+      await new Promise((r) => setTimeout(r, 150));
+      expect(chatEvents).toEqual(["Awesome bowling!"]);
+    } finally {
+      ws.close();
+      await pool!.query("DELETE FROM matches WHERE id = $1", [matchId]);
+    }
+  });
+
+  it("Step 3.3: recovers missed deliveries cleanly after disconnect/resync replay", async () => {
+    const matchId = `ws-resync-${Date.now()}`;
+    await pool!.query(
+      `INSERT INTO matches (
+         id, title, format, status,
+         team_a_id, team_b_id, team_a_name, team_b_name,
+         team_a_short_name, team_b_short_name,
+         venue, current_innings, batting_team_id, bowling_team_id,
+         target, total_overs_per_innings, is_demo
+       ) VALUES (
+         $1, 'WS Resync Test', 'T20', 'live',
+         'ind', 'aus', 'India', 'Australia', 'IND', 'AUS',
+         'Test Arena', 1, 'ind', 'aus', NULL, 20, FALSE
+       )`,
+      [matchId]
+    );
+
+    try {
+      await simulateDeliveries(pool!, matchId, 2, "resync-seed-1");
+      // First connection reads seq 1..2 then disconnects (simulating slow-consumer drop)
+      const firstSeqs: number[] = [];
+      const ws1 = new WebSocket(`${wsBaseUrl}/ws?matchId=${matchId}&since=0`);
+      await new Promise<void>((resolve, reject) => {
+        ws1.on("error", reject);
+        ws1.on("message", (raw) => {
+          const msg = JSON.parse(raw.toString()) as { type: string; seq?: number };
+          if (msg.type === "ball" && typeof msg.seq === "number") {
+            firstSeqs.push(msg.seq);
+            if (firstSeqs.length === 2) resolve();
+          }
+        });
+      });
+      ws1.close();
+      expect(firstSeqs).toEqual([1, 2]);
+
+      // Emit seq 3..5 while client is disconnected
+      await simulateDeliveries(pool!, matchId, 3, "resync-seed-2");
+
+      // Reconnect with since=lastContiguousSeq (2) and verify exact recovery [3, 4, 5]
+      const replaySeqs: number[] = [];
+      const ws2 = new WebSocket(`${wsBaseUrl}/ws?matchId=${matchId}&since=2`);
+      await new Promise<void>((resolve, reject) => {
+        ws2.on("error", reject);
+        ws2.on("message", (raw) => {
+          const msg = JSON.parse(raw.toString()) as { type: string; seq?: number };
+          if (msg.type === "ball" && typeof msg.seq === "number") {
+            replaySeqs.push(msg.seq);
+            if (replaySeqs.length === 3) resolve();
+          }
+        });
+      });
+      ws2.close();
+      expect(replaySeqs).toEqual([3, 4, 5]);
+    } finally {
+      await pool!.query("DELETE FROM matches WHERE id = $1", [matchId]);
+    }
+  });
+
+  it("Step 3.4: fans out ball events across two separate API instances via Redis Pub/Sub", async () => {
+    const redisUrl = process.env.TEST_REDIS_URL || process.env.REDIS_URL;
+    if (!redisUrl) return;
+
+    const matchId = `multi-api-${Date.now()}`;
+    await pool!.query(
+      `INSERT INTO matches (
+         id, title, format, status,
+         team_a_id, team_b_id, team_a_name, team_b_name,
+         team_a_short_name, team_b_short_name,
+         venue, current_innings, batting_team_id, bowling_team_id,
+         target, total_overs_per_innings, is_demo
+       ) VALUES (
+         $1, 'Multi API Redis Test', 'T20', 'live',
+         'ind', 'aus', 'India', 'Australia', 'IND', 'AUS',
+         'Test Arena', 1, 'ind', 'aus', NULL, 20, FALSE
+       )`,
+      [matchId]
+    );
+
+    const bus1 = createRedisBus(redisUrl, logger);
+    const bus2 = createRedisBus(redisUrl, logger);
+    const cfg = loadConfig({
+      NODE_ENV: "test",
+      DATABASE_URL: dbUrl!,
+      JWT_SECRET: "integration-test-secret-value-at-least-32-chars",
+      EMBED_WORKER: "false",
+      SIMULATOR_ENABLED: "false"
+    });
+    const app1 = createApp({ pool: pool!, eventBus: bus1, aiProvider: new NoopAIProvider(), config: cfg, logger, getSimulator: () => null, getActiveWsConnections: () => 0 });
+    const app2 = createApp({ pool: pool!, eventBus: bus2, aiProvider: new NoopAIProvider(), config: cfg, logger, getSimulator: () => null, getActiveWsConnections: () => 0 });
+    const s1 = http.createServer(app1);
+    const s2 = http.createServer(app2);
+    const gw1 = attachWebSocketGateway({ server: s1, pool: pool!, eventBus: bus1, jwtSecret: cfg.jwtSecret, logger });
+    const gw2 = attachWebSocketGateway({ server: s2, pool: pool!, eventBus: bus2, jwtSecret: cfg.jwtSecret, logger });
+
+    try {
+      for (let i = 0; i < 20 && (!bus1.isRedisConnected() || !bus2.isRedisConnected()); i += 1) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(bus1.isRedisConnected()).toBe(true);
+      expect(bus2.isRedisConnected()).toBe(true);
+
+      await new Promise<void>((r) => s1.listen(0, r));
+      await new Promise<void>((r) => s2.listen(0, r));
+      const p1 = (s1.address() as { port: number }).port;
+      const p2 = (s2.address() as { port: number }).port;
+
+      const wsA = new WebSocket(`ws://127.0.0.1:${p1}/ws?matchId=${matchId}&since=0`);
+      const wsB = new WebSocket(`ws://127.0.0.1:${p2}/ws?matchId=${matchId}&since=0`);
+      const gotA: number[] = [];
+      const gotB: number[] = [];
+
+      const bothDone = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Multi-API fan-out timeout")), 4000);
+        const check = () => {
+          if (gotA.includes(1) && gotB.includes(1)) {
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+        wsA.on("message", (raw) => {
+          const m = JSON.parse(raw.toString()) as { type: string; seq?: number };
+          if (m.type === "ball" && typeof m.seq === "number") { gotA.push(m.seq); check(); }
+        });
+        wsB.on("message", (raw) => {
+          const m = JSON.parse(raw.toString()) as { type: string; seq?: number };
+          if (m.type === "ball" && typeof m.seq === "number") { gotB.push(m.seq); check(); }
+        });
+      });
+
+      await new Promise((r) => setTimeout(r, 120));
+      const { generated } = await simulateDeliveries(pool!, matchId, 1, "multi-api-seed");
+      await bus1.publish(matchId, { type: "ball", matchId, seq: generated[0]!.seq, ball: generated[0] });
+      await bothDone;
+
+      expect(gotA).toEqual([1]);
+      expect(gotB).toEqual([1]);
+      wsA.close();
+      wsB.close();
+    } finally {
+      await gw1.close();
+      await gw2.close();
+      await new Promise<void>((r) => s1.close(() => r()));
+      await new Promise<void>((r) => s2.close(() => r()));
+      await bus1.close();
+      await bus2.close();
+      await pool!.query("DELETE FROM matches WHERE id = $1", [matchId]);
+    }
+  });
+
+  it("supports admin simulator pause/resume when worker runs separately (EMBED_WORKER=false)", async () => {
+    try {
+      const fanPause = await request(baseUrl)
+        .post("/api/admin/simulator/pause")
+        .set("Authorization", `Bearer ${fanToken}`);
+      expect(fanPause.status).toBe(403);
+
+      const paused = await request(baseUrl)
+        .post("/api/admin/simulator/pause")
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(paused.status).toBe(200);
+      expect(paused.body).toEqual({ running: false, paused: true });
+
+      const statusPaused = await request(baseUrl)
+        .get("/api/admin/status")
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(statusPaused.status).toBe(200);
+      expect(statusPaused.body.simulator.paused).toBe(true);
+
+      const resumed = await request(baseUrl)
+        .post("/api/admin/simulator/resume")
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(resumed.status).toBe(200);
+      expect(resumed.body).toEqual({ running: true, paused: false });
+    } finally {
+      await pool!.query("UPDATE matches SET simulator_paused = FALSE WHERE id = 'demo'");
+    }
+  });
+
+  it("Regression (Over 446 bug): authoritative match.nextOver stays within cycle overs and rejects out-of-range predictions", async () => {
+    const matchId = `reg-over446-${Date.now()}`;
+    await pool!.query(
+      `INSERT INTO matches (
+         id, title, format, status,
+         team_a_id, team_b_id, team_a_name, team_b_name,
+         team_a_short_name, team_b_short_name,
+         venue, current_innings, batting_team_id, bowling_team_id,
+         target, total_overs_per_innings, cycle_number, is_demo
+       ) VALUES (
+         $1, 'Over 446 Regression', 'T20', 'live',
+         'ind', 'aus', 'India', 'Australia', 'IND', 'AUS',
+         'Test Arena', 1, 'ind', 'aus', NULL, 20, 2, TRUE
+       )`,
+      [matchId]
+    );
+
+    try {
+      // Simulate heavy historical cycle 1 (30 legal balls = 5 overs in cycle 1)
+      // while cycle 2 only has 1 delivery (over 1, ball 1)
+      for (let i = 1; i <= 30; i += 1) {
+        const over = Math.floor((i - 1) / 6) + 1;
+        const bio = ((i - 1) % 6) + 1;
+        await pool!.query(
+          `INSERT INTO balls (match_id, cycle_number, innings, seq, over_number, ball_in_over, batter_id, bowler_id, runs_batter, runs_extras, total_runs, is_legal)
+           VALUES ($1, 1, 1, $2, $3, $4, 'ind-1', 'aus-9', 1, 0, 1, TRUE)`,
+          [matchId, i, over, bio]
+        );
+      }
+      await pool!.query(
+        `INSERT INTO balls (match_id, cycle_number, innings, seq, over_number, ball_in_over, batter_id, bowler_id, runs_batter, runs_extras, total_runs, is_legal)
+         VALUES ($1, 2, 1, 31, 1, 1, 'ind-1', 'aus-9', 2, 0, 2, TRUE)`,
+        [matchId]
+      );
+
+      // Authoritative match summary MUST report cycle 2 overs (0.1), NOT cycle 1+2 combined (Over 7+)
+      const summary = await request(baseUrl).get(`/api/matches/${matchId}`);
+      expect(summary.status).toBe(200);
+      expect(summary.body.match.cycleNumber).toBe(2);
+      expect(summary.body.match.teamA.overs).toBe("0.1");
+      expect(summary.body.match.currentOver).toBe(1);
+      expect(summary.body.match.nextOver).toBe(2);
+
+      // Submitting Over 446 MUST be rejected (400 VALIDATION_ERROR from schema max 100)
+      const badOver446 = await request(baseUrl)
+        .post(`/api/matches/${matchId}/predictions`)
+        .set("Authorization", `Bearer ${fanToken}`)
+        .send({ innings: 1, over: 446, bucket: "6-10" });
+      expect(badOver446.status).toBe(400);
+
+      // Submitting Over 25 (<=100 but >20 T20 overs) MUST be rejected with 400 INVALID_OVER
+      const badOver25 = await request(baseUrl)
+        .post(`/api/matches/${matchId}/predictions`)
+        .set("Authorization", `Bearer ${fanToken}`)
+        .send({ innings: 1, over: 25, bucket: "6-10" });
+      expect(badOver25.status).toBe(400);
+      expect(badOver25.body.error.code).toBe("INVALID_OVER");
+
+      // Submitting valid Over 2 in cycle 2 MUST succeed, lock when ball 1 of Over 2 lands,
+      // and settle cleanly via restart-safe catch-up even if missed on initial tick
+      const predC1 = await request(baseUrl)
+        .post(`/api/matches/${matchId}/predictions`)
+        .set("Authorization", `Bearer ${fanToken}`)
+        .send({ innings: 1, over: 2, bucket: "0-5" });
+      expect(predC1.status).toBe(201);
+      expect(predC1.body.prediction.cycleNumber).toBe(2);
+
+      // Start Over 2 -> prediction status MUST read 'locked'
+      await pool!.query(
+        `INSERT INTO balls (match_id, cycle_number, innings, seq, over_number, ball_in_over, batter_id, bowler_id, runs_batter, runs_extras, total_runs, is_legal)
+         VALUES ($1, 2, 1, 32, 2, 1, 'ind-1', 'aus-9', 1, 0, 1, TRUE)`,
+        [matchId]
+      );
+      const lockedView = await request(baseUrl)
+        .get(`/api/matches/${matchId}/predictions/me`)
+        .set("Authorization", `Bearer ${fanToken}`);
+      expect(lockedView.body.predictions[0].displayStatus).toBe("locked");
+
+      // Complete Over 2 (total 5 runs -> winning bucket 0-5) without calling settle inline (simulates restart)
+      for (let b = 2; b <= 6; b += 1) {
+        await pool!.query(
+          `INSERT INTO balls (match_id, cycle_number, innings, seq, over_number, ball_in_over, batter_id, bowler_id, runs_batter, runs_extras, total_runs, is_legal)
+           VALUES ($1, 2, 1, $2, 2, $3, 'ind-1', 'aus-9', $4, 0, $4, TRUE)`,
+          [matchId, 31 + b, b, b === 2 ? 4 : 0]
+        );
+      }
+
+      const caughtUp = await withTransaction(pool!, (c) => settlePendingCompletedOversInTx(c, matchId));
+      expect(caughtUp).toBe(1);
+
+      const settledView = await request(baseUrl)
+        .get(`/api/matches/${matchId}/predictions/me`)
+        .set("Authorization", `Bearer ${fanToken}`);
+      expect(settledView.body.predictions[0].displayStatus).toBe("correct");
+      expect(settledView.body.predictions[0].pointsAwarded).toBe(10);
+      expect(settledView.body.predictions[0].actualRuns).toBe(5);
+      expect(settledView.body.predictions[0].winningBucket).toBe("0-5");
     } finally {
       await pool!.query("DELETE FROM matches WHERE id = $1", [matchId]);
     }
