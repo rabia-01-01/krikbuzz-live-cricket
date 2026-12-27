@@ -45,12 +45,12 @@ npm run test:e2e
 | `@krikbuzz/match-engine` | **`4/4` PASS** | Advisory lock, concurrent monotonic `seq`, `innings 1 → 2 → completed → cycle 2`, scorecard match |
 | `@krikbuzz/api` | **`26/26` PASS** | `env.test.ts` (`5/5`), `api.test.ts` (`4/4`), live `integration.test.ts` (`17/17`: auth/RBAC, atomic commit, replay-race, outbox idempotency, Redis Pub/Sub + fallback, 2-API fan-out, prediction race/lock/6-legal-ball/void/leaderboard, chat `400`/`422`/`429` + WS no-broadcast, resync replay, grounded Ask + prompt injection, separate-worker admin pause/resume, Over 446 regression) |
 | **Total Vitest** | **`55/55` PASS (`0` failed, `0` skipped)** | Full live execution on isolated `krikbuzz_test` + Redis 7 |
-| **Playwright E2E** (`npm run test:e2e`) | **`5/5` PASS (`14.9s`)** | Home 360px overflow, match centre 6 tabs + `DEMO SIMULATION` + keyboard `Tab`/`Enter` + polite live region, live scoreboard tick without refresh, match centre 360px overflow, auth labels |
+| **Playwright E2E** (`npm run test:e2e`) | **`10/10` PASS (`23.9s`)** | Home 360px overflow, match centre 6 tabs + `DEMO SIMULATION` + keyboard `Tab`/`Enter` + polite live region, live scoreboard tick without refresh, auth labels, `/favicon.ico` + `/manifest.json` + icons (`200`), zero console/4xx/5xx errors, zero overflow at `360`/`390`/`768`/`1024`/`1440px`, `/sw.js` registered, BFCache `pagehide`/`pageshow` reconnect |
 
 ## 3. Verified 50-Client WebSocket Load Test (Corrected Harness)
 
-Measures **20 genuine new live balls per client** after `startSeq=4843` (excluding historical replay):
+Measures **20 genuine new live balls per client** after `startSeq=4353` (excluding historical replay):
 
 | Clients | New Live Balls / Client | Gap Failures | Duplicates | Latency Samples | p50 | p95 | max | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **50** | **>= 20** (`startSeq=4843`) | **0** | **0** | **1000** | **`90 ms`** | **`190 ms`** | **`306 ms`** | **PASS** (`<= 1000 ms`) |
+| **50** | **>= 20** (`startSeq=4353`) | **0** | **0** | **950** | **`49 ms`** | **`140 ms`** | **`144 ms`** | **PASS** (`<= 1000 ms`) |

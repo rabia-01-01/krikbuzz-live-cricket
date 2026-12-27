@@ -151,6 +151,13 @@ export function Scoreboard({
         </div>
       </div>
 
+      {match.inningsSummary && (
+        <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
+          <span className="font-semibold text-emerald-300">Innings Summary:</span>{" "}
+          {match.inningsSummary}
+        </div>
+      )}
+
       {latestBall && (
         <div className="mt-4 rounded-lg border border-stadium-border/70 bg-stadium-bg/60 px-3 py-2 text-xs text-slate-200">
           <span className="font-semibold text-emerald-400">
