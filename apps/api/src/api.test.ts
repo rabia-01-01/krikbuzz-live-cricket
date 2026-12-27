@@ -42,6 +42,18 @@ function makeTestApp() {
 }
 
 describe("API contract and role enforcement", () => {
+  it("GET / returns HTTP 200 service status without leaking sensitive data", async () => {
+    const { app } = makeTestApp();
+    const res = await request(app).get("/");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      status: "ok",
+      service: "Krikbuzz Live API",
+      message: "Backend is running",
+      health: "/api/health"
+    });
+  });
+
   it("GET /api/health returns exactly { status: 'ok' }", async () => {
     const { app } = makeTestApp();
     const res = await request(app).get("/api/health");

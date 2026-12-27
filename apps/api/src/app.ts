@@ -54,6 +54,16 @@ export function createApp(deps: CreateAppDeps) {
     next();
   });
 
+  // Root status endpoint (prevents 404 on bare service URL)
+  app.get("/", (_req, res) => {
+    res.status(200).json({
+      status: "ok",
+      service: "Krikbuzz Live API",
+      message: "Backend is running",
+      health: "/api/health"
+    });
+  });
+
   // REST Routes (exact paths per specification)
   app.use("/api/health", createHealthRouter());
   app.use("/api/auth", createAuthRouter(deps.pool, deps.config));
