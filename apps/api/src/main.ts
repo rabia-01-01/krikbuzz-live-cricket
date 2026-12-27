@@ -81,7 +81,7 @@ if (config.embedWorker) {
   }
 }
 
-server.listen(config.port, () => {
+server.listen(config.port, "0.0.0.0", () => {
   logger.info("Krikbuzz Live API listening", createConfigSummary(config));
 });
 

@@ -4,7 +4,25 @@ const PLACEHOLDER_PATTERN = /(replace-with|change-me|replace-before-running|your
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  PORT: z
+    .preprocess(
+      (val) => (val === undefined ? 4000 : typeof val === "string" ? val.trim() : val),
+      z.union([
+        z
+          .string()
+          .min(1, "PORT cannot be empty; provide an integer between 1 and 65535")
+          .regex(/^\d+$/, "PORT must be an integer between 1 and 65535")
+          .transform(Number),
+        z.number()
+      ])
+    )
+    .pipe(
+      z
+        .number()
+        .int("PORT must be an integer between 1 and 65535")
+        .min(1, "PORT must be between 1 and 65535")
+        .max(65535, "PORT must be between 1 and 65535")
+    ),
   WEB_ORIGIN: z.string().min(1).default("http://localhost:3000"),
   DATABASE_URL: z
     .string()

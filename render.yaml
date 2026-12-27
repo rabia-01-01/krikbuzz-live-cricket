@@ -23,8 +23,6 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 4000
       - key: EMBED_WORKER
         value: "false"
       - key: SIMULATOR_ENABLED
