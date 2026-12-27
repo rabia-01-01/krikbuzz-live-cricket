@@ -56,6 +56,14 @@ export async function apiFetch<T>(
     headers.set("Authorization", `Bearer ${token}`);
   }
 
+  if (!API_BASE_URL) {
+    throw new ApiClientError(
+      0,
+      "BACKEND_NOT_CONFIGURED",
+      "Backend API URL is not configured. Set NEXT_PUBLIC_API_BASE_URL and NEXT_PUBLIC_WS_BASE_URL in Vercel and redeploy."
+    );
+  }
+
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers,

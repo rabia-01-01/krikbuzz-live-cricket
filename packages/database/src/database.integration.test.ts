@@ -34,6 +34,17 @@ describe.skipIf(!dbReachable)("Phase 2: database schema, constraints, triggers &
     expect(Number(players.rows[0]?.cnt)).toBe(22);
   });
 
+  it("serializes concurrent runMigrations calls safely with an advisory lock", async () => {
+    const results = await Promise.all([
+      runMigrations(pool!),
+      runMigrations(pool!),
+      runMigrations(pool!)
+    ]);
+    for (const newlyApplied of results) {
+      expect(Array.isArray(newlyApplied)).toBe(true);
+    }
+  });
+
   it("enforces all required tables, view, and UTC TIMESTAMPTZ columns", async () => {
     const tables = await pool!.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"

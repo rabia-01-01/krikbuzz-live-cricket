@@ -185,6 +185,11 @@ export function useMatchRealtime(matchId: string) {
         return;
       }
 
+      if (!WS_BASE_URL) {
+        if (mountedRef.current) setConnectionState("lost");
+        return;
+      }
+
       closeWsCleanly(1000, "Replacing connection");
       if (retryCountRef.current > 0) {
         setConnectionState("reconnecting");
